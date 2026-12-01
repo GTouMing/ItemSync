@@ -217,8 +217,7 @@ public final class ItemSyncCli {
         PeerAddress peer = PeerAddress.parse(arguments.required("peer"));
         int waitSeconds = Integer.parseInt(arguments.optional("wait", "3"));
 
-        JdbcMetadataStore store = openStore(data);
-        try {
+        try (JdbcMetadataStore store = openStore(data)) {
             try (SyncNode node = new SyncNode(nodeId, group, root, store,
                     new FileSystemBlobStore(data), resolver(), identity, deviceId,
                     peer.fingerprint(), 0, data.resolve("transfer"))) {
@@ -233,8 +232,6 @@ public final class ItemSyncCli {
                     Thread.sleep(waitSeconds * 1000L);
                 }
             }
-        } finally {
-            store.close();
         }
     }
 
@@ -270,56 +267,44 @@ public final class ItemSyncCli {
             default -> throw new IllegalArgumentException("unknown trigger type: " + type);
         }
 
-        JdbcMetadataStore store = openStore(data);
-        try {
+        try (JdbcMetadataStore store = openStore(data)) {
             Trigger trigger = new Trigger(new TriggerId(UUID.randomUUID().toString()), group,
                     triggerType, TriggerConfigCodec.encode(config), true, null);
             store.triggers().upsert(trigger);
             System.out.println("trigger: " + trigger.id());
-        } finally {
-            store.close();
         }
     }
 
     private static void triggerList(CliArguments arguments) throws Exception {
         Path data = dataDirectory(arguments);
         GroupId group = GroupId.parse(arguments.required("group"));
-        JdbcMetadataStore store = openStore(data);
-        try {
+        try (JdbcMetadataStore store = openStore(data)) {
             for (Trigger trigger : store.triggers().findByGroup(group)) {
                 System.out.println(trigger.id() + " " + trigger.type()
                         + " enabled=" + trigger.enabled() + " " + trigger.configJson());
             }
-        } finally {
-            store.close();
         }
     }
 
     private static void triggerRemove(CliArguments arguments) throws Exception {
         Path data = dataDirectory(arguments);
         TriggerId id = TriggerId.of(arguments.required("id"));
-        JdbcMetadataStore store = openStore(data);
-        try {
+        try (JdbcMetadataStore store = openStore(data)) {
             store.triggers().delete(id);
             System.out.println("removed: " + id);
-        } finally {
-            store.close();
         }
     }
 
     private static void runList(CliArguments arguments) throws Exception {
         Path data = dataDirectory(arguments);
         GroupId group = GroupId.parse(arguments.required("group"));
-        JdbcMetadataStore store = openStore(data);
-        try {
+        try (JdbcMetadataStore store = openStore(data)) {
             for (SyncRun run : store.runs().recent(group, 20)) {
                 System.out.println(run.id() + " " + run.state()
                         + " trigger=" + run.triggerId()
                         + " stats=" + run.statsJson()
                         + " error=" + run.errorCode());
             }
-        } finally {
-            store.close();
         }
     }
 
