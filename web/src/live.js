@@ -1,0 +1,187 @@
+import { createApp, ref, shallowRef, computed, onMounted, onUnmounted } from 'vue';
+import { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn } from '@lucide/vue';
+import { render } from './page.html';
+import { devicePage } from './devices.js';
+import './style.css';
+
+createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn }, setup() {
+  const scenario = ref('checking'), password = ref(''), error = ref(''), busy = ref(false);
+  const groups = ref([]), pageState = shallowRef(), deleted = ref(false);
+  const form = ref(''), name = ref(''), groupId = ref(''), root = ref(''), editing = ref(false);
+  let draft = 0, picking = false;
+  function begin(mode) {
+    ++draft; picking = false; form.value = mode; name.value = ''; groupId.value = ''; root.value = ''; error.value = ''; editing.value = false;
+  }
+  async function pick() {
+    if (editing.value) return;
+    const current = draft;
+    root.value = ''; error.value = ''; editing.value = true; picking = true;
+    try {
+      let r = await api('/root/pick');
+      for (let i = 0; current === draft && r.status === 202 && i < 240; i++) {
+        await new Promise(done => setTimeout(done, Math.min(2000, 250 * (i + 1))));
+        if (current !== draft) return;
+        r = await api('/root/result');
+      }
+      if (current !== draft) return;
+      if (r.status === 401) { hide('locked'); return; }
+      if (r.status === 204) { error.value = '已取消选择目录'; return; }
+      if (r.status === 409 || r.status === 202) { error.value = '请先关闭已打开的目录选择器，再重新选择'; return; }
+      if (!r.ok) throw r;
+      const path = await r.text(); if (current === draft) root.value = path;
+    } catch (cause) { if (current === draft) error.value = failure('选择目录', cause); }
+    finally { if (current === draft) { editing.value = false; picking = false; } }
+  }
+  async function add() {
+    if (editing.value || !root.value) return;
+    const current = draft;
+    editing.value = true; error.value = '';
+    try {
+      const r = await api(form.value === 'create' ? '/groups/create' : '/groups/join/' + encodeURIComponent(groupId.value), name.value.trim());
+      if (current !== draft) return;
+      if (r.status === 401) { hide('locked'); return; }
+      if (r.status !== 200) {
+        error.value = ({ 400: '请检查组名、组 ID 和目录；同步根不能重叠或位于数据目录内', 409: '组 ID 已存在，或本页需要重新选择目录', 422: '已达到本机同步组数量上限' })[r.status] || '保存失败，请重新读取组列表确认结果'; return;
+      }
+      const id = await r.text(); if (current !== draft) return;
+      begin(''); previous = id; deleted.value = false;
+      if (!document.hidden && document.hasFocus()) await retry();
+    } catch { if (current === draft) error.value = '未收到保存结果，请先重新读取组列表，勿重复提交'; }
+    finally { if (current === draft) editing.value = false; }
+  }
+  let token = '', epoch = 0, previous = null, timer;
+  const workers = navigator.serviceWorker, tab = crypto.randomUUID();
+  let departed = false;
+  function donate(event) {
+    if (event.source === workers.controller && event.data === 'management-donor')
+      event.ports[0]?.postMessage(!departed && token ? { token, tab, group: previous } : null);
+  }
+  function arrival(controller, oldTab) {
+    return new Promise(resolve => {
+      const { port1, port2 } = new MessageChannel();
+      function finish(value) { clearTimeout(timeout); port1.close(); resolve(value); }
+      const timeout = setTimeout(() => finish(null), 1500);
+      port1.onmessage = e => finish(e.data);
+      controller.postMessage({ type: 'management-arrival', tab: oldTab }, [port2]);
+    });
+  }
+  const release = key => fetch('/release', { method: 'POST', credentials: 'omit',
+    headers: { 'X-ItemSync-Session': key }, keepalive: true }).catch(() => {});
+  async function start() {
+    const oldTab = performance.getEntriesByType('navigation')[0]?.type === 'reload' ? history.state?.itemSyncTab : null;
+    history.replaceState({ itemSyncTab: tab }, '');
+    try {
+      if (workers) {
+        workers.addEventListener('message', donate);
+        const controller = workers.controller;
+        await workers.register('/navigation.js');
+        const handoff = controller && await arrival(controller, oldTab);
+        if (handoff && !departed) {
+          const r = await fetch('/claim', { method: 'POST', credentials: 'omit', cache: 'no-store',
+            headers: { 'X-ItemSync-Session': handoff.ticket }, signal: AbortSignal.timeout(12000) });
+          if (r.ok) {
+            const issued = await r.text();
+            if (departed) { release(issued); return; }
+            token = issued; previous = handoff.group;
+          } else if (r.status !== 401) throw r;
+        }
+      }
+    } catch (cause) { if (!departed) { hide('uncertain'); error.value = failure('检查页面授权', cause); } return; }
+    if (!departed) visible();
+  }
+  function failure(stage, cause) {
+    if (cause?.name === 'TimeoutError') return `${stage}：等待本机服务响应超时`;
+    if (cause instanceof Response) return `${stage}：本机服务返回 HTTP ${cause.status}`;
+    if (cause instanceof SyntaxError) return `${stage}：本机服务返回的数据格式异常`;
+    return `${stage}：浏览器未能完成请求`;
+  }
+  const api = (path, body) => fetch(path, { method: 'POST', cache: 'no-store', credentials: 'omit',
+    headers: token ? { 'X-ItemSync-Session': token } : {}, body, signal: AbortSignal.timeout(12000) });
+  const page = devicePage(async id => {
+    const version = epoch;
+    try {
+      const response = await api('/devices/' + encodeURIComponent(id));
+      if (version !== epoch) return [];
+      if (response.status === 401) { hide('locked'); return []; }
+      if (response.status === 404) throw Object.assign(new Error('该组已删除'), { code: 'deleted' });
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      if (result.group !== id) throw new Error();
+      return result.devices.map(d => ({ ...d, online: d.presence === 'ONLINE', local: d.locallyTrusted,
+        remote: { TRUSTED: '已信任', UNTRUSTED: '未信任', UNKNOWN: '未知' }[d.remoteTrust] }));
+    } catch (cause) {
+      if (cause.code === 'deleted') throw cause;
+      throw Object.assign(new Error('设备查询失败'), { code: 'unavailable' });
+    }
+  }, Date.now, value => {
+    pageState.value = value;
+    if (value.phase === 'deleted') {
+      groups.value = groups.value.filter(g => g.id !== value.group);
+      previous = null; deleted.value = true;
+    }
+  });
+  pageState.value = page.state;
+  function hide(reason) {
+    ++epoch; groups.value = []; scenario.value = reason; password.value = ''; busy.value = false;
+    if (reason === 'locked') { begin(''); token = ''; previous = null; deleted.value = false; page.clear(); }
+    else page.conceal();
+  }
+  async function retry() {
+    const version = ++epoch;
+    const stage = token ? '读取同步组' : '检查密码设置状态';
+    busy.value = true;
+    try {
+      const r = await api(token ? '/groups' : '/state');
+      if (version !== epoch) return;
+      if (r.status === 401) { hide('locked'); return; }
+      if (!r.ok) throw r;
+      if (!token) { const state = await r.text(); if (version === epoch) { error.value = ''; scenario.value = state === 'setup' ? 'setup' : 'locked'; } return; }
+      const list = await r.json();
+      if (version !== epoch) return;
+      groups.value = list; scenario.value = 'normal';
+      if (list.some(g => g.id === previous)) await page.select(previous);
+      else if (previous) { previous = null; deleted.value = true; page.clear(); }
+    } catch (cause) { if (version === epoch) { hide('uncertain'); error.value = failure(stage, cause); } }
+    finally { if (version === epoch) busy.value = false; }
+  }
+  async function enter() {
+    if (busy.value) return;
+    const version = epoch;
+    const stage = scenario.value === 'setup' ? '设置密码' : '验证密码';
+    busy.value = true; error.value = '';
+    try {
+      const pending = api(scenario.value === 'setup' ? '/setup' : '/unlock', password.value);
+      password.value = '';
+      const r = await pending;
+      if (!r.ok) { if (version === epoch) error.value = r.status === 401 ? '密码不正确' : failure(stage, r); return; }
+      const issued = await r.text(); if (version !== epoch) { release(issued); return; }
+      token = issued; await retry();
+    } catch (cause) { if (version === epoch) { hide('uncertain'); error.value = failure(stage, cause); } }
+    finally { if (version === epoch) busy.value = false; }
+  }
+  function select(id) { begin(''); deleted.value = false; previous = id; return page.select(id); }
+  function refresh() { if (!form.value && scenario.value === 'normal' && previous && page.state.phase !== 'loading') return page.select(previous); }
+  function visible() {
+    clearInterval(timer); hide(document.hidden && picking ? 'picking' : 'checking');
+    if (!document.hidden) { retry(); timer = setInterval(refresh, 15000); }
+  }
+  function blur() { if (token) { clearInterval(timer); hide(picking ? 'picking' : 'checking'); } }
+  function focus() { if (token && !departed && !document.hidden) visible(); }
+  function leave() {
+    departed = true; clearInterval(timer);
+    if (token) release(token);
+    hide('locked');
+  }
+  function restored(event) { if (event.persisted) { departed = false; visible(); } }
+  onMounted(async () => {
+    window.addEventListener('pagehide', leave); window.addEventListener('pageshow', restored);
+    window.addEventListener('blur', blur); window.addEventListener('focus', focus);
+    await start(); document.addEventListener('visibilitychange', visible);
+  });
+  onUnmounted(() => { workers?.removeEventListener('message', donate); document.removeEventListener('visibilitychange', visible);
+    window.removeEventListener('blur', blur); window.removeEventListener('focus', focus);
+    window.removeEventListener('pagehide', leave); window.removeEventListener('pageshow', restored); leave(); });
+  return { live: true, form, name, groupId, root, editing, begin, pick, add, scenario, password, error, busy, enter, retry, select, refresh, groups, pageState, deleted,
+    blocked: computed(() => scenario.value !== 'normal'), group: computed(() => groups.value.find(g => g.id === pageState.value.group)),
+    time: t => new Date(t).toLocaleTimeString('zh-CN', { hour12: false }) };
+} }).mount('#app');

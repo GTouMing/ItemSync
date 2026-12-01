@@ -1,0 +1,14 @@
+{
+  "name": "itemsync-management-preview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "node build.js"
+  },
+  "dependencies": {
+    "vue": "3.5.44",
+    "@lucide/vue": "1.85.0"
+  },
+  "devDependencies": { "esbuild": "0.25.12" }
+}
