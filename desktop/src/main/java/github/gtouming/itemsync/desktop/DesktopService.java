@@ -69,7 +69,7 @@ import java.util.function.Supplier;
  */
 public final class DesktopService implements AutoCloseable {
 
-    private final DesktopConfig config;
+    private volatile DesktopConfig config;
     private final NodeId nodeId;
     private final TlsIdentity identity;
     private final JdbcMetadataStore store;
@@ -217,6 +217,45 @@ public final class DesktopService implements AutoCloseable {
      */
     public List<DesktopGroup> groups() {
         return config.groups();
+    }
+
+    synchronized void addManagementGroup(GroupId id, String name, Path root) throws IOException {
+        Path selected = root.toRealPath();
+        if (!Files.isDirectory(selected) || selected.startsWith(config.dataDir().toRealPath())) {
+            throw new IllegalArgumentException("invalid sync root");
+        }
+        config = config.addGroup(new DesktopGroup(id, name, selected));
+    }
+
+    record DeviceRow(String id, String name, String presence, boolean locallyTrusted,
+                     String remoteTrust) {}
+
+    List<DeviceRow> managementDevices(GroupId groupId) {
+        DesktopGroup group = groups().stream().filter(g -> g.id().equals(groupId)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Unknown group"));
+        // No remote queries while holding the metadata lock, and none at all for disabled groups.
+        var online = group.enabled() && sessionsByGroup.containsKey(groupId) ? requireSession(groupId).peerTrust().peerViews(true)
+                : List.<PeerTrustCoordinator.PeerView>of();
+        storeLock.lock();
+        try {
+            var live = new java.util.HashMap<DeviceId, PeerTrustCoordinator.PeerView>();
+            for (var view : online) {
+                var peer = view.presence().peer();
+                live.put(peer.deviceId(), view);
+                rememberDeviceIfChangedLocked(groupId, peer, view.presence().lastSeen());
+            }
+            return store.devices().findByGroup(groupId).stream().map(device -> {
+                var view = live.get(device.deviceId());
+                String id = device.deviceId().value();
+                String name = device.displayName();
+                return new DeviceRow(id, name == null || name.isBlank() ? id : name,
+                        !group.enabled() ? "NOT_CHECKED" : view == null ? "OFFLINE" : "ONLINE",
+                        trustStore.isTrusted(groupId, device.certFingerprint()),
+                        view == null ? "UNKNOWN" : view.remoteTrust().name());
+            }).sorted(Comparator.comparing(DeviceRow::id)).toList();
+        } finally {
+            storeLock.unlock();
+        }
     }
 
     /**

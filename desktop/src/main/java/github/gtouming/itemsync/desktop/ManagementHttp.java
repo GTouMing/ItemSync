@@ -1,0 +1,236 @@
+package github.gtouming.itemsync.desktop;
+
+import com.google.gson.Gson;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import github.gtouming.itemsync.domain.identity.GroupId;
+import github.gtouming.itemsync.platform.desktop.DesktopSecurity;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.function.Supplier;
+import java.nio.file.Path;
+
+/** Loopback integration endpoint; not enabled by the production launcher. */
+final class ManagementHttp implements AutoCloseable {
+    private final HttpServer server;
+    private final DesktopSecurity security;
+    private final DesktopService service;
+    private final Gson json = new Gson();
+    private final SecureRandom random = new SecureRandom();
+    private final Map<String, Long> sessions = new HashMap<>();
+    private record Ticket(long sessionStart, long issued) {}
+    private final Map<String, Ticket> tickets = new HashMap<>(); // guarded by sessions
+    private static final long TICKET_LIMIT = TimeUnit.SECONDS.toNanos(10);
+    private final URI origin;
+    private final Supplier<CompletableFuture<Path>> chooseRoot;
+    private final Map<String, CompletableFuture<Path>> roots = new HashMap<>(); // guarded by sessions
+    private CompletableFuture<Path> openPicker;
+    private long nextAttempt;
+    private boolean desktopActive = true;
+    private long lockGeneration;
+    private static final long SESSION_LIMIT = TimeUnit.MINUTES.toNanos(15);
+
+    ManagementHttp(DesktopSecurity security, DesktopService service) throws IOException {
+        this(security, service, () -> CompletableFuture.failedFuture(new IllegalStateException("No directory chooser")));
+    }
+
+    ManagementHttp(DesktopSecurity security, DesktopService service, Supplier<CompletableFuture<Path>> chooseRoot) throws IOException {
+        this.chooseRoot = chooseRoot;
+        this.security = security;
+        this.service = service;
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 8);
+        origin = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+        server.createContext("/", this::handle);
+        server.start();
+    }
+
+    URI origin() { return origin; }
+
+    private void handle(HttpExchange ex) throws IOException {
+        try (ex) {
+            ex.getResponseHeaders().set("Cache-Control", "no-store");
+            ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+            ex.getResponseHeaders().set("Referrer-Policy", "no-referrer");
+            ex.getResponseHeaders().set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+            String path = ex.getRequestURI().getRawPath();
+            if (!origin.getAuthority().equals(ex.getRequestHeaders().getFirst("Host"))
+                    || ex.getRequestURI().getRawQuery() != null) { status(ex, 403); return; }
+            if (path.equals("/") || path.equals("/live.js") || path.equals("/live.css") || path.equals("/navigation.js")) {
+                if (!"GET".equals(ex.getRequestMethod())) { status(ex, 405); return; }
+                String file = path.equals("/") ? "/live.html" : path;
+                try (var in = getClass().getResourceAsStream("/management" + file)) {
+                    if (in == null) { status(ex, 404); return; }
+                    String mime = file.endsWith("js") ? "text/javascript" : file.endsWith("css") ? "text/css" : "text/html";
+                    send(ex, mime, in.readAllBytes());
+                }
+                return;
+            }
+            if (!"POST".equals(ex.getRequestMethod())) { status(ex, 405); return; }
+            if (!origin.toString().equals(ex.getRequestHeaders().getFirst("Origin"))) { status(ex, 403); return; }
+            if (path.equals("/state")) {
+                send(ex, "text/plain", (security.hasLocalPassword() ? "locked" : "setup").getBytes(StandardCharsets.US_ASCII));
+                return;
+            }
+            if (path.equals("/unlock") || path.equals("/setup")) {
+                try {
+                    unlock(ex, path.equals("/setup"));
+                } catch (IOException | RuntimeException | LinkageError failure) {
+                    System.getLogger(ManagementHttp.class.getName()).log(System.Logger.Level.ERROR,
+                            "Management {0} failed: {1}", path, failure.getClass().getSimpleName());
+                    if (ex.getResponseCode() == -1) status(ex, 500);
+                }
+                return;
+            }
+            String token = ex.getRequestHeaders().getFirst("X-ItemSync-Session");
+            if (path.equals("/claim") || path.equals("/handoff")) {
+                transfer(ex, token, path.equals("/claim")); return;
+            }
+            if (!valid(token)) { status(ex, 401); return; }
+            Object result;
+            if (path.equals("/root/pick") || path.equals("/root/result") || path.equals("/groups/create") || path.startsWith("/groups/join/")) {
+                editGroup(ex, path, token); return;
+            } else if (path.equals("/groups")) {
+                result = service.groups().stream().map(g -> Map.of("id", g.id().value(), "name", g.name(), "enabled", g.enabled())).toList();
+            } else if (path.matches("/devices/[a-z0-9]{8}")) {
+                GroupId group = GroupId.parse(path.substring(9));
+                if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+                result = Map.of("group", group.value(), "devices", service.managementDevices(group));
+            } else if (path.equals("/release")) {
+                synchronized (sessions) { sessions.remove(token); roots.remove(token); }
+                status(ex, 204); return;
+            } else { status(ex, 404); return; }
+            byte[] bytes = json.toJson(result).getBytes(StandardCharsets.UTF_8);
+            if (!valid(token)) { status(ex, 401); return; }
+            send(ex, "application/json", bytes);
+        }
+    }
+
+    private boolean valid(String token) {
+        synchronized (sessions) {
+            Long start = sessions.get(token);
+            return start != null && System.nanoTime() - start < SESSION_LIMIT;
+        }
+    }
+
+    private void editGroup(HttpExchange ex, String path, String token) throws IOException {
+        boolean save = path.startsWith("/groups/");
+        String name = null;
+        if (save) {
+            byte[] bytes = ex.getRequestBody().readNBytes(321);
+            name = new String(bytes, StandardCharsets.UTF_8).strip();
+            if (bytes.length > 320 || name.isEmpty() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl)
+                    || (!path.equals("/groups/create") && !path.matches("/groups/join/[a-z0-9]{8}"))) { status(ex, 400); return; }
+        }
+        synchronized (sessions) {
+            if (!valid(token)) { status(ex, 401); return; }
+            if (path.equals("/root/pick")) {
+                if (openPicker != null && !openPicker.isDone()) { status(ex, 409); return; }
+                roots.keySet().removeIf(key -> !valid(key));
+                openPicker = chooseRoot.get(); roots.put(token, openPicker);
+                status(ex, 202); return;
+            }
+            var chosen = roots.get(token);
+            if (chosen == null) { status(ex, 409); return; }
+            if (!chosen.isDone()) { status(ex, save ? 409 : 202); return; }
+            Path root;
+            try { root = chosen.join(); }
+            catch (CompletionException failed) { roots.remove(token); status(ex, 500); return; }
+            if (root == null) { roots.remove(token); status(ex, 204); return; }
+            if (!save) { send(ex, "text/plain", root.toString().getBytes(StandardCharsets.UTF_8)); return; }
+            GroupId id = path.equals("/groups/create") ? GroupId.random() : GroupId.parse(path.substring("/groups/join/".length()));
+            if (service.groups().stream().anyMatch(g -> g.id().equals(id))) { status(ex, 409); return; }
+            if (service.groups().size() >= github.gtouming.itemsync.platform.desktop.DesktopConfig.MAX_GROUPS) { status(ex, 422); return; }
+            try { service.addManagementGroup(id, name, root); }
+            catch (IllegalArgumentException invalid) { status(ex, 400); return; }
+            catch (IOException failed) { status(ex, 500); return; }
+            roots.remove(token);
+            send(ex, "text/plain", id.value().getBytes(StandardCharsets.US_ASCII));
+        }
+    }
+
+    private void unlock(HttpExchange ex, boolean setup) throws IOException {
+        long generation;
+        synchronized (sessions) {
+            if (!desktopActive) { status(ex, 423); return; }
+            generation = lockGeneration;
+        }
+        if (setup && security.hasLocalPassword()) { status(ex, 409); return; }
+        if (!"text/plain;charset=UTF-8".equalsIgnoreCase(ex.getRequestHeaders().getFirst("Content-Type"))) { status(ex, 415); return; }
+        long now = System.nanoTime();
+        if (nextAttempt != 0 && now - nextAttempt < 0) { status(ex, 429); return; }
+        byte[] bytes = ex.getRequestBody().readNBytes(4097);
+        if (bytes.length > 4096) { Arrays.fill(bytes, (byte) 0); status(ex, 413); return; }
+        var chars = StandardCharsets.UTF_8.decode(java.nio.ByteBuffer.wrap(bytes));
+        char[] password = new char[chars.remaining()];
+        chars.get(password);
+        Arrays.fill(chars.array(), '\0'); Arrays.fill(bytes, (byte) 0);
+        boolean authorized;
+        try {
+            if (setup && password.length != 0) { security.setLocalPassword(password); authorized = true; }
+            else { authorized = password.length != 0 && security.verifyLocalPassword(password); }
+        }
+        finally { Arrays.fill(password, '\0'); }
+        if (!authorized) { nextAttempt = System.nanoTime() + TimeUnit.SECONDS.toNanos(1); status(ex, 401); return; }
+        String token = secret();
+        synchronized (sessions) {
+            if (!desktopActive || generation != lockGeneration) { status(ex, 423); return; }
+            sessions.values().removeIf(start -> now - start >= SESSION_LIMIT);
+            if (sessions.size() >= 64) { status(ex, 429); return; }
+            sessions.put(token, now);
+        }
+        send(ex, "text/plain", token.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private String secret() {
+        byte[] bytes = new byte[32]; random.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private void transfer(HttpExchange ex, String presented, boolean claim) throws IOException {
+        String issued = null;
+        int failure = 401;
+        synchronized (sessions) {
+            long now = System.nanoTime();
+            tickets.values().removeIf(t -> now - t.issued >= TICKET_LIMIT || now - t.sessionStart >= SESSION_LIMIT);
+            sessions.values().removeIf(start -> now - start >= SESSION_LIMIT);
+            if (claim) {
+                var ticket = tickets.remove(presented);
+                if (ticket != null) {
+                    if (sessions.size() >= 64) failure = 429;
+                    else { issued = secret(); sessions.put(issued, ticket.sessionStart); }
+                }
+            } else if (sessions.containsKey(presented)) {
+                if (tickets.size() >= 64) failure = 429;
+                else { issued = secret(); tickets.put(issued, new Ticket(sessions.get(presented), now)); }
+            }
+        }
+        if (issued == null) status(ex, failure);
+        else send(ex, "text/plain", issued.getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private static void status(HttpExchange ex, int code) throws IOException { ex.sendResponseHeaders(code, -1); }
+    private static void send(HttpExchange ex, String mime, byte[] data) throws IOException {
+        ex.getResponseHeaders().set("Content-Type", mime + "; charset=utf-8");
+        ex.sendResponseHeaders(200, data.length);
+        ex.getResponseBody().write(data);
+    }
+    void desktopActive(boolean active) {
+        synchronized (sessions) {
+            desktopActive = active;
+            if (!active) revokeAll();
+        }
+    }
+    void revokeAll() { synchronized (sessions) { lockGeneration++; sessions.clear(); tickets.clear(); roots.clear(); } }
+    @Override public void close() { server.stop(0); revokeAll(); }
+}

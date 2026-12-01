@@ -1,0 +1,41 @@
+<header class="mast"><div class="brand"><Layers aria-hidden="true"/> ItemSync</div><span class="divider"></span>设备管理</header>
+<div v-if="!live" class="preview"><label>固定数据预览 <select :value="scenario" @change="changeScenario($event.target.value)">
+  <option value="normal">正常查询</option><option value="failure">设备查询失败</option><option value="uncertain">暂时无法确认授权</option><option value="locked">授权已失效</option><option value="setup">首次设置</option><option value="empty">暂无同步组</option>
+</select></label></div>
+<main v-if="live && (scenario === 'picking' || scenario === 'checking')" class="gate" role="status">
+  <Folder v-if="scenario === 'picking'" aria-hidden="true"/><ShieldCheck v-else aria-hidden="true"/>
+  <h1>{{ scenario === 'picking' ? '正在选择目录' : '正在确认解锁状态' }}</h1>
+</main>
+<main v-else-if="blocked" class="gate"><ShieldCheck aria-hidden="true"/><h1>{{ scenario === 'uncertain' ? '暂时无法确认解锁状态' : scenario === 'setup' ? '设置本机密码' : '管理界面已锁定' }}</h1>
+  <template v-if="!live"><p>固定数据演示，不使用真实密码。</p><button class="primary" @click="enter">{{ scenario === 'uncertain' ? '重试' : scenario === 'setup' ? '模拟完成设置' : '模拟解锁' }}</button></template>
+  <form v-else-if="scenario !== 'uncertain'" class="editor" @submit.prevent="enter"><label>联调目录的本机密码<input required type="password" :autocomplete="scenario === 'setup' ? 'new-password' : 'current-password'" v-model="password"></label><button class="primary" :disabled="busy"><ShieldCheck/>{{ scenario === 'setup' ? '设置密码' : '解锁' }}</button><p role="status">{{ error }}</p></form>
+  <template v-else><p v-if="error" role="alert">{{ error }}</p><button @click="retry" :disabled="busy"><RefreshCw/>重试</button></template>
+</main>
+<main v-else class="workspace" :class="{ detail: group || form }">
+  <aside><div class="sectionhead"><h2>同步组</h2><span class="count">{{ groups.length }}</span></div>
+    <p v-if="live && deleted" class="notice" role="status">该组已删除</p>
+    <nav aria-label="同步组"><button v-for="g in groups" :key="g.id" class="grouprow" :aria-current="g.id === group?.id && !form ? 'true' : undefined" @click="select(g.id)">
+      <Folder aria-hidden="true"/><span><strong>{{ g.name }}</strong><small>{{ g.id }}</small></span><span v-if="!g.enabled" class="tag">已停用</span>
+    </button></nav><p v-if="!groups.length">暂无同步组</p>
+    <div class="actions"><button :disabled="live && editing" @click="begin('create')"><Plus/>创建组</button><button :disabled="live && editing" @click="begin('join')"><LogIn/>加入组</button></div>
+  </aside>
+  <section class="content"><button v-if="group || form" class="back" @click="select(null)"><ArrowLeft/>组列表</button>
+    <form v-if="form" class="editor" @submit.prevent="add"><h1>{{ form === 'create' ? '创建同步组' : '加入同步组' }}</h1>
+      <label>本机组名<input v-model="name" required maxlength="80"></label><label v-if="form === 'join'">组 ID<input v-model="groupId" required maxlength="8" pattern="[0-9a-z]{8}"></label>
+      <label>同步根<input :value="live ? root : '示例目录（不访问磁盘）'" readonly></label>
+      <template v-if="live"><button type="button" :disabled="editing" @click="pick"><Folder/>选择目录</button><p>联调节点只保存本次配置，不启动新组同步。</p></template>
+      <p v-if="error" role="alert">{{ error }}</p><div class="actions"><button class="primary" type="submit" :disabled="live && (editing || !root)">{{ form === 'create' ? '创建' : '加入' }}</button><button type="button" :disabled="live && editing" @click="live ? begin('') : form = ''">取消</button></div>
+    </form>
+    <template v-else-if="group"><div class="kicker"><Folder/> 同步组 <span>/</span> {{group.id}}</div>
+      <div class="title"><h1>{{ group.name }}</h1><button @click="refresh" :disabled="pageState.phase === 'loading'"><RefreshCw/>刷新</button></div>
+      <p v-if="!group.enabled" class="notice">该组已停用，不更新在线状态。</p>
+      <div class="sectionhead"><h2>组内设备</h2><span v-if="pageState.updated !== null" class="count">{{ pageState.rows.length }}</span></div>
+      <div role="status"><p class="notice" v-if="pageState.phase === 'stale'">刷新失败。以下在线和信任状态均为上次结果。</p><p v-if="pageState.phase === 'failed'">设备列表加载失败，请重试。</p><p v-if="pageState.phase === 'loading'">正在读取设备列表…</p></div>
+      <table v-if="pageState.rows.length" aria-label="设备在线与信任状态"><thead><tr><th>设备</th><th>在线状态</th><th>本机是否信任对方</th><th>对方是否信任本机</th></tr></thead><tbody>
+        <tr v-for="d in pageState.rows" :key="d.id"><th scope="row"><div class="identity"><component :is="{ desktop: 'Monitor', phone: 'Smartphone', laptop: 'Laptop' }[d.type]"/><span>{{ d.name }}<small>{{ d.id }}</small></span></div></th>
+        <td><span class="mobile-label">在线状态</span><span :class="{online:group.enabled && d.online && pageState.phase==='ready'}">{{ !group.enabled ? '未检测（组已停用）' : d.online ? '在线' : '离线' }}</span></td><td><span class="mobile-label">本机是否信任对方</span>{{ d.local ? '已信任' : '未信任' }}</td><td><span class="mobile-label">对方是否信任本机</span>{{ group.enabled ? d.remote : '未知' }}</td></tr>
+      </tbody></table><p v-if="pageState.phase === 'ready' && !pageState.rows.length">组内暂无设备</p>
+      <p v-if="pageState.updated !== null" class="meta">最后成功刷新 {{ time(pageState.updated) }}</p>
+    </template><div v-else class="placeholder"><Network/><h1>{{ groups.length ? '请选择同步组' : '暂无同步组' }}</h1></div>
+  </section>
+</main>

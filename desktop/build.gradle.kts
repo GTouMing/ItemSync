@@ -1,3 +1,5 @@
+import java.nio.file.Files
+
 plugins {
     application
 }
@@ -25,6 +27,7 @@ dependencies {
     implementation(project(":core-store"))
     implementation(project(":core-transport"))
     implementation(project(":platform-desktop"))
+    implementation(libs.gson)
     runtimeOnly(libs.sqlite.jdbc)
 
     implementation("org.openjfx:javafx-base:$javafxVersion:win")
@@ -76,5 +79,38 @@ val packageApp = tasks.register<Exec>("packageApp") {
         logger.lifecycle(
             "App image: ${destDir.get().asFile.resolve("ItemSync/ItemSync.exe")}"
         )
+    }
+}
+
+// Integration assets are deliberately not on the shipping desktop classpath yet.
+val managementAssets = layout.buildDirectory.dir("management-dev-assets")
+val syncManagementAssets = tasks.register<Sync>("syncManagementAssets") {
+    val webBuild = rootProject.layout.projectDirectory.dir("web/build")
+    from(webBuild) { include("live.js", "live.css", "live.html", "navigation.js", "*LICENSE*.txt", "live.js.LEGAL.txt"); into("management") }
+    into(managementAssets)
+    doFirst { require(webBuild.file("live.js").asFile.exists()) { "Build web/ first: npm run build" } }
+}
+val managementRunDirectory = objects.directoryProperty()
+val cleanManagementRun = tasks.register<Delete>("cleanManagementRun") {
+    onlyIf { managementRunDirectory.isPresent }
+    delete(managementRunDirectory)
+}
+tasks.register<JavaExec>("managementDev") {
+    group = "application"
+    description = "Run an isolated loopback management UI with disposable node data"
+    dependsOn(tasks.testClasses, syncManagementAssets)
+    classpath = sourceSets.test.get().runtimeClasspath + files(managementAssets)
+    mainClass.set("github.gtouming.itemsync.desktop.ManagementDev")
+    finalizedBy(cleanManagementRun)
+    doFirst {
+        // A running JVM may load password classes long after another build has replaced their JAR.
+        val snapshot = Files.createTempDirectory("itemsync-management-runtime-").toFile()
+        managementRunDirectory.set(snapshot)
+        val entries = classpath.files.filter { it.exists() }.mapIndexed { index, source ->
+            val target = snapshot.resolve("$index").resolve(source.name)
+            source.copyRecursively(target)
+            target
+        }
+        setClasspath(files(entries))
     }
 }
