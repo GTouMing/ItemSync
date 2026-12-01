@@ -54,6 +54,24 @@ class DesktopServiceTest {
     Path temp;
 
     @Test
+    void managementReadsDisabledGroupWithoutOpeningItsRuntime() throws Exception {
+        Path data = temp.resolve("data");
+        GroupId group = GroupId.parse("group001");
+        seedGroupDevice(data, new GroupDevice(group, DeviceId.of("device-one"), "Known peer",
+                "fp-known", Instant.EPOCH, Instant.EPOCH));
+        new TrustStore(data).trust(group, "fp-known");
+        DesktopConfig config = DesktopConfig.create(data, List.of(new DesktopGroup(group,
+                "Archive", temp.resolve("root"), false)), freePort(), "", Duration.ofSeconds(30));
+        try (DesktopService service = DesktopService.open(config, PASSWORD)) {
+            assertEquals(List.of(new DesktopService.DeviceRow("device-one", "Known peer",
+                    "NOT_CHECKED", true, "UNKNOWN")), service.managementDevices(group));
+            assertTrue(service.groupRuntimes().isEmpty());
+            assertThrows(IllegalArgumentException.class,
+                    () -> service.managementDevices(GroupId.parse("group999")));
+        }
+    }
+
+    @Test
     void servesEveryConfiguredGroupFromOneDevice() throws Exception {
         Path data = temp.resolve("data");
         Path rootA = Files.createDirectories(temp.resolve("root-a"));

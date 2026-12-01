@@ -1,0 +1,206 @@
+package github.gtouming.itemsync.desktop;
+
+import com.google.gson.JsonParser;
+import github.gtouming.itemsync.domain.identity.GroupId;
+import github.gtouming.itemsync.domain.security.NodeUnlockKey;
+import github.gtouming.itemsync.platform.desktop.DesktopConfig;
+import github.gtouming.itemsync.platform.desktop.DesktopGroup;
+import github.gtouming.itemsync.platform.desktop.DesktopSecurity;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ManagementHttpTest {
+    @TempDir Path temp;
+    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+
+    private HttpResponse<String> post(ManagementHttp http, String path, String body, String session) throws Exception {
+        var request = HttpRequest.newBuilder(http.origin().resolve(path)).timeout(Duration.ofSeconds(10))
+                .header("Origin", http.origin().toString()).header("Content-Type", "text/plain;charset=UTF-8")
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (session != null) request.header("X-ItemSync-Session", session);
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test void authorizesGroupScopedReadsAndRevokesSessions() throws Exception {
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(new DesktopGroup(GroupId.parse("test0001"),
+                "Archive", temp.resolve("root"), false)), 47800, "", Duration.ofSeconds(30));
+        var security = new DesktopSecurity(config.dataDir());
+        String password = UUID.randomUUID().toString();
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(security, service)) {
+            assertEquals(401, post(http, "/groups", "", null).statusCode());
+            assertEquals("setup", post(http, "/state", "", null).body());
+            assertEquals(200, post(http, "/setup", password, null).statusCode());
+            assertEquals(409, post(http, "/setup", password, null).statusCode());
+            var unlocked = post(http, "/unlock", password, null);
+            assertEquals(200, unlocked.statusCode());
+            var groups = post(http, "/groups", "", unlocked.body());
+            assertEquals(200, groups.statusCode());
+            var group = JsonParser.parseString(groups.body()).getAsJsonArray().get(0).getAsJsonObject();
+            assertEquals(java.util.Set.of("id", "name", "enabled"), group.keySet());
+            assertFalse(group.get("enabled").getAsBoolean());
+            assertEquals("[]", JsonParser.parseString(post(http, "/devices/test0001", "", unlocked.body()).body())
+                    .getAsJsonObject().get("devices").toString());
+            assertEquals(404, post(http, "/devices/test0002", "", unlocked.body()).statusCode());
+            assertEquals(204, post(http, "/release", "", unlocked.body()).statusCode());
+            assertEquals(401, post(http, "/groups", "", unlocked.body()).statusCode());
+            var other = post(http, "/unlock", password, null); http.revokeAll();
+            assertEquals(401, post(http, "/groups", "", other.body()).statusCode());
+            assertEquals(401, post(http, "/unlock", "incorrect", null).statusCode());
+        }
+    }
+
+    @Test void navigationTicketCanOnlyAdmitOneIndependentPage() throws Exception {
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(config.dataDir()), service)) {
+            var first = post(http, "/setup", UUID.randomUUID().toString(), null).body();
+            var ticket = post(http, "/handoff", "", first);
+            assertEquals(200, ticket.statusCode());
+            assertEquals(401, post(http, "/groups", "", ticket.body()).statusCode());
+            assertEquals(204, post(http, "/release", "", first).statusCode());
+            var next = post(http, "/claim", "", ticket.body());
+            assertEquals(200, next.statusCode());
+            assertEquals(401, post(http, "/claim", "", ticket.body()).statusCode());
+            assertEquals(200, post(http, "/groups", "", next.body()).statusCode());
+            var pending = post(http, "/handoff", "", next.body());
+            http.revokeAll();
+            assertEquals(401, post(http, "/claim", "", pending.body()).statusCode());
+            assertEquals(401, post(http, "/groups", "", next.body()).statusCode());
+        }
+    }
+
+    @Test void desktopReactivationDoesNotRestorePagesOrPendingTickets() throws Exception {
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
+        String password = UUID.randomUUID().toString();
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(config.dataDir()), service)) {
+            var first = post(http, "/setup", password, null).body();
+            var second = post(http, "/unlock", password, null).body();
+            var ticket = post(http, "/handoff", "", first).body();
+            assertEquals(200, post(http, "/groups", "", second).statusCode());
+            http.desktopActive(false);
+            assertEquals(423, post(http, "/unlock", password, null).statusCode());
+            http.desktopActive(true);
+            assertEquals(401, post(http, "/groups", "", first).statusCode());
+            assertEquals(401, post(http, "/groups", "", second).statusCode());
+            assertEquals(401, post(http, "/claim", "", ticket).statusCode());
+            assertEquals(200, post(http, "/unlock", password, null).statusCode());
+        }
+    }
+
+    @Test void createAndJoinPersistOnlyTheDirectoryChosenByTheAuthorizedPage() throws Exception {
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
+        var choice = new java.util.concurrent.atomic.AtomicReference<Path>();
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(config.dataDir()), service,
+                     () -> java.util.concurrent.CompletableFuture.completedFuture(choice.get()))) {
+            String password = UUID.randomUUID().toString();
+            String first = post(http, "/setup", password, null).body();
+            String other = post(http, "/unlock", password, null).body();
+            assertEquals(401, post(http, "/root/pick", "", null).statusCode());
+            assertEquals(202, post(http, "/root/pick", "", first).statusCode());
+            assertEquals(204, post(http, "/root/result", "", first).statusCode());
+            assertEquals("[]", post(http, "/groups", "", first).body());
+            choice.set(java.nio.file.Files.createDirectory(temp.resolve("a")));
+            assertEquals(202, post(http, "/root/pick", "", first).statusCode());
+            assertEquals(choice.get().toString(), post(http, "/root/result", "", first).body());
+            assertEquals(409, post(http, "/groups/create", "Other", other).statusCode());
+            var created = post(http, "/groups/create", "Archive", first);
+            assertEquals(200, created.statusCode());
+            assertTrue(created.body().matches("[a-z0-9]{8}"));
+            assertEquals(200, post(http, "/devices/" + created.body(), "", first).statusCode());
+            assertEquals(409, post(http, "/groups/create", "Replay", first).statusCode());
+            post(http, "/root/pick", "", first);
+            assertEquals(400, post(http, "/groups/join/work0002", "Work", first).statusCode());
+            choice.set(java.nio.file.Files.createDirectory(temp.resolve("b")));
+            post(http, "/root/pick", "", first);
+            assertEquals(409, post(http, "/groups/join/" + created.body(), "Duplicate", first).statusCode());
+            assertEquals("work0002", post(http, "/groups/join/work0002", "Work", first).body());
+            var saved = DesktopConfig.load(config.dataDir()).groups();
+            assertEquals(List.of("Archive", "Work"), saved.stream().map(DesktopGroup::name).toList());
+            assertEquals(choice.get().toRealPath(), saved.get(1).root());
+            post(http, "/root/pick", "", first);
+            http.desktopActive(false);
+            assertEquals(401, post(http, "/groups/create", "Locked", first).statusCode());
+            assertEquals(saved, DesktopConfig.load(config.dataDir()).groups());
+            assertTrue(service.groupRuntimes().isEmpty());
+        }
+    }
+
+    @Test void reopeningNodeKeepsGroupsAndPasswordButNotPageAuthorization() throws Exception {
+        int port;
+        try (var socket = new java.net.ServerSocket(0)) { port = socket.getLocalPort(); }
+        Path data = temp.resolve("data");
+        var config = DesktopConfig.create(data, List.of(), port, "", Duration.ofSeconds(30));
+        var createRoot = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
+        var joinRoot = java.nio.file.Files.createDirectory(temp.resolve("work")).toRealPath();
+        var choice = new java.util.concurrent.atomic.AtomicReference<>(createRoot);
+        String password = UUID.randomUUID().toString();
+        char[] key = NodeUnlockKey.generate().keystorePassword();
+        String created, oldPage, ticket;
+        GroupId joined = GroupId.random();
+        try {
+            try (var service = DesktopService.open(config, key);
+                 var http = new ManagementHttp(new DesktopSecurity(data), service,
+                         () -> java.util.concurrent.CompletableFuture.completedFuture(choice.get()))) {
+                var setup = post(http, "/setup", password, null);
+                assertEquals(200, setup.statusCode());
+                oldPage = setup.body();
+                assertEquals(202, post(http, "/root/pick", "", oldPage).statusCode());
+                var create = post(http, "/groups/create", "Archive", oldPage);
+                assertEquals(200, create.statusCode());
+                created = create.body();
+                choice.set(joinRoot);
+                assertEquals(202, post(http, "/root/pick", "", oldPage).statusCode());
+                assertEquals(200, post(http, "/groups/join/" + joined.value(), "Work", oldPage).statusCode());
+                var handoff = post(http, "/handoff", "", oldPage);
+                assertEquals(200, handoff.statusCode());
+                ticket = handoff.body();
+            }
+            try (var service = DesktopService.open(DesktopConfig.load(data), key);
+                 var http = new ManagementHttp(new DesktopSecurity(data), service)) {
+                assertEquals("locked", post(http, "/state", "", null).body());
+                assertEquals(401, post(http, "/groups", "", oldPage).statusCode());
+                assertEquals(401, post(http, "/devices/" + created, "", oldPage).statusCode());
+                assertEquals(401, post(http, "/claim", "", ticket).statusCode());
+                var unlocked = post(http, "/unlock", password, null);
+                assertEquals(200, unlocked.statusCode());
+                var groups = JsonParser.parseString(post(http, "/groups", "", unlocked.body()).body()).getAsJsonArray();
+                assertEquals(2, groups.size());
+                var expected = java.util.Map.of(created, "Archive", joined.value(), "Work");
+                for (var entry : groups) {
+                    var group = entry.getAsJsonObject();
+                    String id = group.get("id").getAsString();
+                    assertEquals(expected.get(id), group.get("name").getAsString());
+                    assertTrue(group.get("enabled").getAsBoolean());
+                    assertEquals(200, post(http, "/devices/" + id, "", unlocked.body()).statusCode());
+                }
+                assertEquals(createRoot, service.groupRuntimes().get(GroupId.parse(created)).root());
+                assertEquals(joinRoot, service.groupRuntimes().get(joined).root());
+            }
+        } finally { java.util.Arrays.fill(key, '\0'); }
+    }
+
+    @Test void setupStorageFailureReturnsAnHttpErrorWithoutIssuingASession() throws Exception {
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
+        // A regular file cannot contain the password store, independent of the test user's privileges.
+        var security = new DesktopSecurity(java.nio.file.Files.createFile(temp.resolve("not-a-directory")));
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(security, service)) {
+            var failed = post(http, "/setup", UUID.randomUUID().toString(), null);
+            assertEquals(500, failed.statusCode());
+            assertEquals("", failed.body());
+            assertEquals("setup", post(http, "/state", "", null).body());
+            assertEquals(401, post(http, "/groups", "", null).statusCode());
+        }
+    }
+}
