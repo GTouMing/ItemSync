@@ -215,7 +215,8 @@ public final class DesktopApp extends Application {
                 || !Desktop.getDesktop().isSupported(Desktop.Action.APP_EVENT_USER_SESSION)) {
             throw new IOException("当前 Windows 会话不支持浏览器管理或锁屏通知");
         }
-        ManagementHttp endpoint = new ManagementHttp(security, service, () -> chooseManagementRoot(stage));
+        ManagementHttp endpoint = new ManagementHttp(security, service, () -> chooseManagementRoot(stage),
+                ManagementAutostart.windows(service));
         management = endpoint;
         sessionListener = new UserSessionListener() {
             @Override public void userSessionDeactivated(UserSessionEvent event) {

@@ -78,6 +78,68 @@ class ManagementHttpTest {
         }
     }
 
+    @Test void onlyAnAuthorizedPageCanRemoveAnExistingEntryWithoutALaunchCommand() throws Exception {
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
+        var entry = new StartupEntry(true);
+        var autostart = new ManagementAutostart(() -> null, entry);
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(config.dataDir()), service,
+                     () -> java.util.concurrent.CompletableFuture.completedFuture(null), autostart)) {
+            assertEquals(401, post(http, "/settings/autostart", "", null).statusCode());
+            assertEquals(401, post(http, "/settings/autostart/update", "false", null).statusCode());
+            assertTrue(entry.isEnabled());
+
+            String token = post(http, "/setup", UUID.randomUUID().toString(), null).body();
+            var initial = post(http, "/settings/autostart", "", token);
+            assertEquals(200, initial.statusCode());
+            assertEquals(JsonParser.parseString("{\"enabled\":true,\"canEnable\":false}"), JsonParser.parseString(initial.body()));
+            assertEquals(400, post(http, "/settings/autostart/update", "false!", token).statusCode());
+            assertTrue(entry.isEnabled());
+            var removed = post(http, "/settings/autostart/update", "false", token);
+            assertEquals(200, removed.statusCode());
+            assertEquals(JsonParser.parseString("{\"enabled\":false,\"canEnable\":false}"), JsonParser.parseString(removed.body()));
+            assertEquals(200, post(http, "/groups", "", token).statusCode());
+            assertEquals(409, post(http, "/settings/autostart/update", "true", token).statusCode());
+            assertFalse(entry.isEnabled());
+            http.revokeAll();
+            assertEquals(401, post(http, "/settings/autostart/update", "false", token).statusCode());
+        }
+    }
+
+    @Test void writesTheLocalLaunchCommandAndAllowsReadingAfterAFailedRemoval() throws Exception {
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
+        var entry = new StartupEntry(false);
+        String localCommand = "ItemSync.exe --background";
+        var autostart = new ManagementAutostart(() -> localCommand, entry);
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(config.dataDir()), service,
+                     () -> java.util.concurrent.CompletableFuture.completedFuture(null), autostart)) {
+            String token = post(http, "/setup", UUID.randomUUID().toString(), null).body();
+            var enabled = post(http, "/settings/autostart/update", "true", token);
+            assertEquals(200, enabled.statusCode());
+            assertEquals(localCommand, entry.command);
+            assertEquals(JsonParser.parseString("{\"enabled\":true,\"canEnable\":true}"), JsonParser.parseString(enabled.body()));
+            entry.failRemoval = true;
+            assertEquals(500, post(http, "/settings/autostart/update", "false", token).statusCode());
+            assertEquals(JsonParser.parseString(enabled.body()),
+                    JsonParser.parseString(post(http, "/settings/autostart", "", token).body()));
+        }
+    }
+
+    private static final class StartupEntry implements ManagementAutostart.StartupEntry {
+        private volatile boolean enabled;
+        private volatile String command;
+        private volatile boolean failRemoval;
+
+        private StartupEntry(boolean enabled) { this.enabled = enabled; }
+        @Override public boolean isEnabled() { return enabled; }
+        @Override public void enable(String command) { this.command = command; enabled = true; }
+        @Override public void disable() throws java.io.IOException {
+            if (failRemoval) throw new java.io.IOException("Registry write failed");
+            enabled = false;
+        }
+    }
+
     @Test void desktopReactivationDoesNotRestorePagesOrPendingTickets() throws Exception {
         var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
         String password = UUID.randomUUID().toString();

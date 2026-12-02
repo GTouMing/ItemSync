@@ -1,13 +1,14 @@
 import { createApp, ref, shallowRef, computed, onMounted, onUnmounted } from 'vue';
-import { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn } from '@lucide/vue';
+import { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings } from '@lucide/vue';
 import { render } from './page.html';
 import { devicePage } from './devices.js';
 import './style.css';
 
-createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn }, setup() {
+createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings }, setup() {
   const scenario = ref('checking'), password = ref(''), error = ref(''), busy = ref(false);
   const groups = ref([]), pageState = shallowRef(), deleted = ref(false);
   const form = ref(''), name = ref(''), groupId = ref(''), root = ref(''), editing = ref(false);
+  const settingsOpen = ref(false), autostart = shallowRef(null), autostartBusy = ref(false), autostartError = ref('');
   let draft = 0, picking = false;
   function begin(mode) {
     ++draft; picking = false; form.value = mode; name.value = ''; groupId.value = ''; root.value = ''; error.value = ''; editing.value = false;
@@ -97,6 +98,46 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
   }
   const api = (path, body) => fetch(path, { method: 'POST', cache: 'no-store', credentials: 'omit',
     headers: token ? { 'X-ItemSync-Session': token } : {}, body, signal: AbortSignal.timeout(12000) });
+  function toggleSettings() {
+    settingsOpen.value = !settingsOpen.value;
+    if (settingsOpen.value) loadAutostart();
+  }
+  function loadAutostart() { return requestAutostart(); }
+  function changeAutostart(event) {
+    const requested = event.target.checked;
+    event.target.checked = autostart.value.enabled;
+    return requestAutostart(requested);
+  }
+  async function requestAutostart(requested) {
+    if (autostartBusy.value || scenario.value !== 'normal') return;
+    const version = epoch;
+    const update = requested !== undefined;
+    autostartBusy.value = true;
+    autostartError.value = '';
+    if (!update) autostart.value = null;
+    try {
+      const r = await api(update ? '/settings/autostart/update' : '/settings/autostart',
+        update ? String(requested) : undefined);
+      if (version !== epoch) return;
+      if (r.status === 401) { hide('locked'); return; }
+      if (r.status === 404) { autostart.value = null; autostartError.value = '当前环境不支持开机自启设置。'; return; }
+      if (r.status === 409 && update) {
+        autostart.value = null;
+        autostartError.value = '没有可用的启动命令，未开启开机自启。';
+        return;
+      }
+      if (!r.ok) throw r;
+      const state = await r.json();
+      if (typeof state.enabled !== 'boolean' || typeof state.canEnable !== 'boolean') throw new SyntaxError();
+      if (version === epoch) autostart.value = state;
+    } catch (cause) {
+      if (version !== epoch) return;
+      autostart.value = null;
+      autostartError.value = update ? '无法确认保存结果，请重新读取开机自启状态。' : failure('读取开机自启状态', cause);
+    } finally {
+      if (version === epoch) autostartBusy.value = false;
+    }
+  }
   const page = devicePage(async id => {
     const version = epoch;
     try {
@@ -123,6 +164,7 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
   pageState.value = page.state;
   function hide(reason) {
     ++epoch; groups.value = []; scenario.value = reason; password.value = ''; busy.value = false;
+    settingsOpen.value = false; autostart.value = null; autostartBusy.value = false; autostartError.value = '';
     if (reason === 'locked') { begin(''); token = ''; previous = null; deleted.value = false; page.clear(); }
     else page.conceal();
   }
@@ -182,6 +224,7 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
     window.removeEventListener('blur', blur); window.removeEventListener('focus', focus);
     window.removeEventListener('pagehide', leave); window.removeEventListener('pageshow', restored); leave(); });
   return { live: true, form, name, groupId, root, editing, begin, pick, add, scenario, password, error, busy, enter, retry, select, refresh, groups, pageState, deleted,
+    settingsOpen, toggleSettings, autostart, autostartBusy, autostartError, loadAutostart, changeAutostart,
     blocked: computed(() => scenario.value !== 'normal'), group: computed(() => groups.value.find(g => g.id === pageState.value.group)),
     time: t => new Date(t).toLocaleTimeString('zh-CN', { hour12: false }) };
 } }).mount('#app');

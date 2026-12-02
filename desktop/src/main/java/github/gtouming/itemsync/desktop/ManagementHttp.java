@@ -26,6 +26,7 @@ final class ManagementHttp implements AutoCloseable {
     private final HttpServer server;
     private final DesktopSecurity security;
     private final DesktopService service;
+    private final ManagementAutostart autostart;
     private final Gson json = new Gson();
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Long> sessions = new HashMap<>();
@@ -46,9 +47,15 @@ final class ManagementHttp implements AutoCloseable {
     }
 
     ManagementHttp(DesktopSecurity security, DesktopService service, Supplier<CompletableFuture<Path>> chooseRoot) throws IOException {
+        this(security, service, chooseRoot, null);
+    }
+
+    ManagementHttp(DesktopSecurity security, DesktopService service, Supplier<CompletableFuture<Path>> chooseRoot,
+                   ManagementAutostart autostart) throws IOException {
         this.chooseRoot = chooseRoot;
         this.security = security;
         this.service = service;
+        this.autostart = autostart;
         server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 8);
         origin = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
         server.createContext("/", this::handle);
@@ -100,6 +107,8 @@ final class ManagementHttp implements AutoCloseable {
             Object result;
             if (path.equals("/root/pick") || path.equals("/root/result") || path.equals("/groups/create") || path.startsWith("/groups/join/")) {
                 editGroup(ex, path, token); return;
+            } else if (path.equals("/settings/autostart") || path.equals("/settings/autostart/update")) {
+                manageAutostart(ex, token, path.endsWith("/update")); return;
             } else if (path.equals("/groups")) {
                 result = service.groups().stream().map(g -> Map.of("id", g.id().value(), "name", g.name(), "enabled", g.enabled())).toList();
             } else if (path.matches("/devices/[a-z0-9]{8}")) {
@@ -121,6 +130,34 @@ final class ManagementHttp implements AutoCloseable {
             Long start = sessions.get(token);
             return start != null && System.nanoTime() - start < SESSION_LIMIT;
         }
+    }
+
+    private void manageAutostart(HttpExchange ex, String token, boolean update) throws IOException {
+        if (autostart == null) { status(ex, 404); return; }
+        ManagementAutostart.State state;
+        try {
+            if (update) {
+                if (!"text/plain;charset=UTF-8".equalsIgnoreCase(ex.getRequestHeaders().getFirst("Content-Type"))) {
+                    status(ex, 415); return;
+                }
+                String body = new String(ex.getRequestBody().readNBytes(6), StandardCharsets.US_ASCII);
+                if (!body.equals("true") && !body.equals("false")) { status(ex, 400); return; }
+                boolean enabled = body.equals("true");
+                synchronized (sessions) {
+                    if (!valid(token)) { status(ex, 401); return; }
+                    state = autostart.update(enabled);
+                }
+                if (state.enabled() != enabled) { status(ex, 409); return; }
+            } else {
+                state = autostart.read();
+            }
+        } catch (IOException failure) {
+            System.getLogger(ManagementHttp.class.getName()).log(System.Logger.Level.WARNING,
+                    "Autostart registry operation failed: {0}", failure.getClass().getSimpleName());
+            status(ex, 500); return;
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        send(ex, "application/json", json.toJson(state).getBytes(StandardCharsets.UTF_8));
     }
 
     private void editGroup(HttpExchange ex, String path, String token) throws IOException {

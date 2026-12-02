@@ -18,6 +18,20 @@
       <Folder aria-hidden="true"/><span><strong>{{ g.name }}</strong><small>{{ g.id }}</small></span><span v-if="!g.enabled" class="tag">已停用</span>
     </button></nav><p v-if="!groups.length">暂无同步组</p>
     <div class="actions"><button :disabled="live && editing" @click="begin('create')"><Plus/>创建组</button><button :disabled="live && editing" @click="begin('join')"><LogIn/>加入组</button></div>
+    <div v-if="live" class="local-settings">
+      <button type="button" :aria-expanded="settingsOpen" aria-controls="local-settings" @click="toggleSettings"><Settings aria-hidden="true"/>本机设置</button>
+      <section v-if="settingsOpen" id="local-settings" aria-label="本机设置" :aria-busy="autostartBusy">
+        <label v-if="autostart" class="setting-toggle"><input type="checkbox" :checked="autostart.enabled"
+          :disabled="autostartBusy || (!autostart.enabled && !autostart.canEnable)"
+          :aria-describedby="!autostart.enabled && !autostart.canEnable && !autostartBusy ? 'autostart-unavailable' : undefined"
+          @change="changeAutostart">开机自启</label>
+        <p v-if="autostartBusy" class="meta" role="status">{{ autostart ? '正在保存…' : '正在读取开机自启状态…' }}</p>
+        <p v-else-if="autostart && !autostart.canEnable && !autostart.enabled" id="autostart-unavailable" class="meta">没有可用的启动命令，无法开启。</p>
+        <template v-if="autostartError"><p class="meta" role="alert">{{ autostartError }}</p>
+          <button type="button" @click="loadAutostart"><RefreshCw aria-hidden="true"/>重新读取</button>
+        </template>
+      </section>
+    </div>
   </aside>
   <section class="content"><button v-if="group || form" class="back" @click="select(null)"><ArrowLeft/>组列表</button>
     <form v-if="form" class="editor" @submit.prevent="add"><h1>{{ form === 'create' ? '创建同步组' : '加入同步组' }}</h1>
