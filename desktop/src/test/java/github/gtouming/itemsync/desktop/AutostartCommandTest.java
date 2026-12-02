@@ -11,7 +11,7 @@ class AutostartCommandTest {
 
     @Test
     void prefersConfiguredCommand() {
-        assertEquals("C:\\Apps\\ItemSync.exe --data C:\\data",
+        assertEquals("C:\\Apps\\ItemSync.exe --data C:\\data --background",
                 AutostartCommand.resolve("C:\\Apps\\ItemSync.exe --data C:\\data",
                         "C:\\Apps\\ItemSync.exe", Path.of("C:/data")));
     }
@@ -20,7 +20,7 @@ class AutostartCommandTest {
     void buildsCommandFromExecutableAndDataDirectory() {
         String dataDir = Path.of("C:/Data Files/tt").toAbsolutePath().toString();
 
-        assertEquals("\"C:\\Program Files\\ItemSync\\ItemSync.exe\" --data \"" + dataDir + "\"",
+        assertEquals("\"C:\\Program Files\\ItemSync\\ItemSync.exe\" --data \"" + dataDir + "\" --background",
                 AutostartCommand.resolve("", "C:\\Program Files\\ItemSync\\ItemSync.exe",
                         Path.of("C:/Data Files/tt")));
     }

@@ -219,12 +219,26 @@ public final class DesktopService implements AutoCloseable {
         return config.groups();
     }
 
+    DesktopConfig configuration() {
+        return config;
+    }
+
+    @FunctionalInterface
+    interface ConfigChange {
+        DesktopConfig apply(DesktopConfig current) throws IOException;
+    }
+
+    synchronized DesktopConfig changeConfig(ConfigChange change) throws IOException {
+        config = change.apply(config);
+        return config;
+    }
+
     synchronized void addManagementGroup(GroupId id, String name, Path root) throws IOException {
         Path selected = root.toRealPath();
         if (!Files.isDirectory(selected) || selected.startsWith(config.dataDir().toRealPath())) {
             throw new IllegalArgumentException("invalid sync root");
         }
-        config = config.addGroup(new DesktopGroup(id, name, selected));
+        changeConfig(current -> current.addGroup(new DesktopGroup(id, name, selected)));
     }
 
     record DeviceRow(String id, String name, String presence, boolean locallyTrusted,

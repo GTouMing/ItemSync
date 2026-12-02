@@ -8,7 +8,7 @@
 </main>
 <main v-else-if="blocked" class="gate"><ShieldCheck aria-hidden="true"/><h1>{{ scenario === 'uncertain' ? '暂时无法确认解锁状态' : scenario === 'setup' ? '设置本机密码' : '管理界面已锁定' }}</h1>
   <template v-if="!live"><p>固定数据演示，不使用真实密码。</p><button class="primary" @click="enter">{{ scenario === 'uncertain' ? '重试' : scenario === 'setup' ? '模拟完成设置' : '模拟解锁' }}</button></template>
-  <form v-else-if="scenario !== 'uncertain'" class="editor" @submit.prevent="enter"><label>联调目录的本机密码<input required type="password" :autocomplete="scenario === 'setup' ? 'new-password' : 'current-password'" v-model="password"></label><button class="primary" :disabled="busy"><ShieldCheck/>{{ scenario === 'setup' ? '设置密码' : '解锁' }}</button><p role="status">{{ error }}</p></form>
+  <form v-else-if="scenario !== 'uncertain'" class="editor" @submit.prevent="enter"><label>本机密码<input required type="password" :autocomplete="scenario === 'setup' ? 'new-password' : 'current-password'" v-model="password"></label><button class="primary" :disabled="busy"><ShieldCheck/>{{ scenario === 'setup' ? '设置密码' : '解锁' }}</button><p role="status">{{ error }}</p></form>
   <template v-else><p v-if="error" role="alert">{{ error }}</p><button @click="retry" :disabled="busy"><RefreshCw/>重试</button></template>
 </main>
 <main v-else class="workspace" :class="{ detail: group || form }">
@@ -23,7 +23,7 @@
     <form v-if="form" class="editor" @submit.prevent="add"><h1>{{ form === 'create' ? '创建同步组' : '加入同步组' }}</h1>
       <label>本机组名<input v-model="name" required maxlength="80"></label><label v-if="form === 'join'">组 ID<input v-model="groupId" required maxlength="8" pattern="[0-9a-z]{8}"></label>
       <label>同步根<input :value="live ? root : '示例目录（不访问磁盘）'" readonly></label>
-      <template v-if="live"><button type="button" :disabled="editing" @click="pick"><Folder/>选择目录</button><p>联调节点只保存本次配置，不启动新组同步。</p></template>
+      <template v-if="live"><button type="button" :disabled="editing" @click="pick"><Folder/>选择目录</button><p>新组在重启 ItemSync 后开始发现设备和同步。</p></template>
       <p v-if="error" role="alert">{{ error }}</p><div class="actions"><button class="primary" type="submit" :disabled="live && (editing || !root)">{{ form === 'create' ? '创建' : '加入' }}</button><button type="button" :disabled="live && editing" @click="live ? begin('') : form = ''">取消</button></div>
     </form>
     <template v-else-if="group"><div class="kicker"><Folder/> 同步组 <span>/</span> {{group.id}}</div>

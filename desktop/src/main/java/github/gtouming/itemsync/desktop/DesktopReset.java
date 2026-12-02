@@ -39,7 +39,7 @@ final class DesktopReset {
         Files.walkFileTree(data, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                if (!insideAny(file, roots)) {
+                if (!file.equals(data.resolve(DesktopInstance.FILE_NAME)) && !insideAny(file, roots)) {
                     Files.delete(file);
                 }
                 return FileVisitResult.CONTINUE;

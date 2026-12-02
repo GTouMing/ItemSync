@@ -18,54 +18,6 @@ final class LocalPasswordDialog {
     private LocalPasswordDialog() {
     }
 
-    static boolean setup(DesktopSecurity security) {
-        Dialog<Boolean> dialog = DesktopTheme.dialog();
-        dialog.setTitle("ItemSync");
-        dialog.setHeaderText("设置本机密码");
-        Label passwordLabel = new Label("本机密码");
-        PasswordField password = new PasswordField();
-        passwordLabel.setLabelFor(password);
-        password.setAccessibleText("本机密码");
-        Label confirmLabel = new Label("确认密码");
-        PasswordField confirm = new PasswordField();
-        confirmLabel.setLabelFor(confirm);
-        confirm.setAccessibleText("确认密码");
-        Label hint = new Label("本机密码只锁定界面与配置，后台同步不需要它。\n"
-                + "忘记后只能清除本机数据重置，无法找回。");
-        hint.setWrapText(true);
-        Label error = new Label();
-        error.getStyleClass().add("error-text");
-        error.setWrapText(true);
-        VBox content = new VBox(8, passwordLabel, password, confirmLabel, confirm, hint, error);
-        content.setPadding(new Insets(10));
-        DesktopTheme.fill(dialog, content);
-
-        ButtonType ok = new ButtonType("设置", ButtonBar.ButtonData.OK_DONE);
-        dialog.getDialogPane().getButtonTypes().addAll(ok, ButtonType.CANCEL);
-        dialog.setResultConverter(button -> button == ok ? Boolean.TRUE : null);
-        Button okButton = (Button) dialog.getDialogPane().lookupButton(ok);
-        okButton.addEventFilter(ActionEvent.ACTION, event -> {
-            String first = password.getText();
-            if (first.isEmpty()) {
-                error.setText("密码不能为空");
-                event.consume();
-                return;
-            }
-            if (!first.equals(confirm.getText())) {
-                error.setText("两次输入不一致");
-                event.consume();
-                return;
-            }
-            try {
-                security.setLocalPassword(first.toCharArray());
-            } catch (Exception e) {
-                error.setText("设置失败: " + message(e));
-                event.consume();
-            }
-        });
-        return dialog.showAndWait().orElse(false);
-    }
-
     static boolean unlock(DesktopSecurity security, Runnable resetAction) {
         Dialog<Boolean> dialog = DesktopTheme.dialog();
         dialog.setTitle("ItemSync");

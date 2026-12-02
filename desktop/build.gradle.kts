@@ -53,7 +53,13 @@ val packageApp = tasks.register<Exec>("packageApp") {
     val appVersion = project.version.toString().substringBefore('-')
     val mainJar = "desktop-${project.version}.jar"
     val inputDir = layout.buildDirectory.dir("install/ItemSync/lib")
-    val destDir = layout.buildDirectory.dir("jpackage")
+    val outputName = providers.gradleProperty("windowsImageSuffix").map { suffix ->
+        require(suffix.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]*"))) {
+            "windowsImageSuffix must contain only letters, numbers, underscores, and hyphens"
+        }
+        "jpackage-$suffix"
+    }.orElse("jpackage")
+    val destDir = layout.buildDirectory.dir(outputName.get())
 
     doFirst {
         val target = destDir.get().asFile
@@ -82,13 +88,35 @@ val packageApp = tasks.register<Exec>("packageApp") {
     }
 }
 
-// Integration assets are deliberately not on the shipping desktop classpath yet.
-val managementAssets = layout.buildDirectory.dir("management-dev-assets")
+val webDir = rootProject.layout.projectDirectory.dir("web")
+val webBuild = webDir.dir("build")
+val managementFiles = listOf("live.js", "live.css", "live.html", "navigation.js",
+    "LUCIDE-LICENSE.txt", "VUE-LICENSE.txt", "live.js.LEGAL.txt")
+val buildManagementWeb = tasks.register<Exec>("buildManagementWeb") {
+    workingDir(webDir)
+    commandLine("cmd.exe", "/d", "/c", "npm", "run", "build")
+}
+val managementAssets = layout.buildDirectory.dir("management-assets")
 val syncManagementAssets = tasks.register<Sync>("syncManagementAssets") {
-    val webBuild = rootProject.layout.projectDirectory.dir("web/build")
-    from(webBuild) { include("live.js", "live.css", "live.html", "navigation.js", "*LICENSE*.txt", "live.js.LEGAL.txt"); into("management") }
+    dependsOn(buildManagementWeb)
+    from(webBuild) {
+        include(managementFiles)
+        into("management")
+    }
     into(managementAssets)
-    doFirst { require(webBuild.file("live.js").asFile.exists()) { "Build web/ first: npm run build" } }
+    doFirst {
+        require(managementFiles.all { webBuild.file(it).asFile.isFile }) {
+            "Missing browser management assets; rebuild web/ with npm run build"
+        }
+    }
+}
+tasks.jar {
+    dependsOn(syncManagementAssets)
+    from(managementAssets)
+}
+tasks.named<JavaExec>("run") {
+    dependsOn(syncManagementAssets)
+    classpath += files(managementAssets)
 }
 val managementRunDirectory = objects.directoryProperty()
 val cleanManagementRun = tasks.register<Delete>("cleanManagementRun") {
