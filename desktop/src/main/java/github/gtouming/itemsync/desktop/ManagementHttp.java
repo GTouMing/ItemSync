@@ -21,7 +21,7 @@ import java.util.concurrent.CompletionException;
 import java.util.function.Supplier;
 import java.nio.file.Path;
 
-/** Loopback integration endpoint; not enabled by the production launcher. */
+/** Local browser management endpoint for one running desktop node. */
 final class ManagementHttp implements AutoCloseable {
     private final HttpServer server;
     private final DesktopSecurity security;

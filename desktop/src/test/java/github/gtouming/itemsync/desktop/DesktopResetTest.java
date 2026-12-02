@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -53,6 +54,16 @@ class DesktopResetTest {
     @Test
     void refusesWhenTheSyncRootIsTheDataDirectory() {
         assertThrows(IllegalArgumentException.class, () -> DesktopReset.reset(temp, temp));
+    }
+
+    @Test
+    void resetDoesNotReleaseOwnershipWhileTheProcessStillRuns() throws Exception {
+        try (DesktopInstance primary = DesktopInstance.start(temp, false)) {
+            DesktopReset.reset(temp, List.of());
+
+            assertNull(DesktopInstance.start(temp, true));
+            assertTrue(primary.takeOpenRequest());
+        }
     }
 
     @Test

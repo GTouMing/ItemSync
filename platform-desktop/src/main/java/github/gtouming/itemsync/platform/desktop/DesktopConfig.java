@@ -33,6 +33,8 @@ public record DesktopConfig(Path dataDir, List<DesktopGroup> groups,
 
     public static final String FILE_NAME = "desktop.properties";
     public static final String GROUPS_FILE_NAME = "desktop-groups.properties";
+    private static final int DEFAULT_PORT = 47800;
+    private static final int DEFAULT_DEBOUNCE_SECONDS = 30;
 
     /** ADR-0035: a device keeps at most five active groups. */
     public static final int MAX_GROUPS = 5;
@@ -101,10 +103,10 @@ public record DesktopConfig(Path dataDir, List<DesktopGroup> groups,
         }
         Properties properties = readProperties(file);
 
-        int port = parsePort(properties.getProperty("port", "47800").trim());
+        int port = parsePort(properties.getProperty("port", Integer.toString(DEFAULT_PORT)).trim());
         String launchCommand = properties.getProperty("launch-command", "").trim();
         int debounceSeconds = Integer.parseInt(
-                properties.getProperty("debounce-seconds", "30").trim());
+                properties.getProperty("debounce-seconds", Integer.toString(DEFAULT_DEBOUNCE_SECONDS)).trim());
         if (debounceSeconds < 0) {
             throw new IllegalArgumentException("debounce-seconds must not be negative");
         }
@@ -151,6 +153,10 @@ public record DesktopConfig(Path dataDir, List<DesktopGroup> groups,
         DesktopConfig created = new DesktopConfig(dataDir, groups, port, launchCommand, debounce);
         persist(created);
         return created;
+    }
+
+    public static DesktopConfig createEmpty(Path dataDir) throws IOException {
+        return create(dataDir, List.of(), DEFAULT_PORT, "", Duration.ofSeconds(DEFAULT_DEBOUNCE_SECONDS));
     }
 
     /**

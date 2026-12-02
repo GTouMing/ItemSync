@@ -69,6 +69,8 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.SystemTray;
 import java.awt.TrayIcon;
+import java.awt.desktop.UserSessionEvent;
+import java.awt.desktop.UserSessionListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
@@ -88,11 +90,13 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -102,9 +106,13 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public final class DesktopApp extends Application {
 
+    private static final System.Logger LOG = System.getLogger(DesktopApp.class.getName());
     private DesktopConfig config;
     private DesktopSecurity security;
     private DesktopService service;
+    private DesktopInstance instance;
+    private ManagementHttp management;
+    private UserSessionListener sessionListener;
     private ScheduledExecutorService statusScheduler;
     private ExecutorService worker;
     private TrayIcon trayIcon;
@@ -143,26 +151,24 @@ public final class DesktopApp extends Application {
     @Override
     public void start(Stage stage) {
         Platform.setImplicitExit(false);
-        Path dataDir = parseDataDir(getParameters().getRaw());
+        List<String> args = getParameters().getRaw();
+        boolean background = args.contains(AutostartCommand.BACKGROUND);
+        Path dataDir = parseDataDir(args);
         if (dataDir == null) {
             showError("无法创建数据目录");
             Platform.exit();
             return;
         }
-        security = new DesktopSecurity(dataDir);
-        boolean configExists = Files.isRegularFile(dataDir.resolve(DesktopConfig.FILE_NAME));
-        if (!configExists) {
-            if (!security.hasLocalPassword() && !LocalPasswordDialog.setup(security)) {
-                Platform.exit();
-                return;
-            }
-            if (!DesktopSetupDialog.show(dataDir)) {
-                Platform.exit();
-                return;
-            }
-        }
         try {
-            config = DesktopConfig.load(dataDir);
+            instance = DesktopInstance.start(dataDir, !background);
+            if (instance == null) {
+                Platform.exit();
+                return;
+            }
+            security = new DesktopSecurity(dataDir);
+            config = Files.exists(dataDir.resolve(DesktopConfig.FILE_NAME))
+                    ? DesktopConfig.load(dataDir)
+                    : DesktopConfig.createEmpty(dataDir);
         } catch (Exception e) {
             showError("读取配置失败: " + e.getMessage());
             Platform.exit();
@@ -183,10 +189,13 @@ public final class DesktopApp extends Application {
         }
         try {
             service = DesktopService.open(config, secret);
+            startManagement(stage);
         } catch (Exception e) {
             showError("启动失败: " + e.getMessage());
             Platform.exit();
             return;
+        } finally {
+            Arrays.fill(secret, '\0');
         }
         startBackground();
         buildUi(stage);
@@ -194,11 +203,68 @@ public final class DesktopApp extends Application {
         refreshAsync();
         statusScheduler.scheduleWithFixedDelay(this::queryStatus, 2, 2, TimeUnit.SECONDS);
         statusScheduler.scheduleWithFixedDelay(this::reconcileTrustedPeers, 10, 10, TimeUnit.SECONDS);
-        if (!configExists || !config.hasGroups()
-                || config.groups().stream().noneMatch(DesktopGroup::enabled)) {
-            // A new installation, no group, or only disabled groups starts on the window so
-            // the user can add or enable one.
-            stage.show();
+        DesktopInstance running = instance;
+        statusScheduler.scheduleWithFixedDelay(() -> pollActivation(running), 0, 500, TimeUnit.MILLISECONDS);
+        if (!background) {
+            openManagement();
+        }
+    }
+
+    private void startManagement(Stage stage) throws IOException {
+        if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)
+                || !Desktop.getDesktop().isSupported(Desktop.Action.APP_EVENT_USER_SESSION)) {
+            throw new IOException("当前 Windows 会话不支持浏览器管理或锁屏通知");
+        }
+        ManagementHttp endpoint = new ManagementHttp(security, service, () -> chooseManagementRoot(stage));
+        management = endpoint;
+        sessionListener = new UserSessionListener() {
+            @Override public void userSessionDeactivated(UserSessionEvent event) {
+                endpoint.desktopActive(false);
+                Platform.runLater(stage::hide);
+            }
+
+            @Override public void userSessionActivated(UserSessionEvent event) {
+                endpoint.desktopActive(true);
+            }
+        };
+        Desktop.getDesktop().addAppEventListener(sessionListener);
+    }
+
+    private CompletableFuture<Path> chooseManagementRoot(Stage stage) {
+        CompletableFuture<Path> result = new CompletableFuture<>();
+        Platform.runLater(() -> {
+            try {
+                DirectoryChooser chooser = new DirectoryChooser();
+                chooser.setTitle("选择本机同步目录");
+                File selected = chooser.showDialog(stage.isShowing() ? stage : null);
+                result.complete(selected == null ? null : selected.toPath());
+            } catch (RuntimeException | LinkageError failure) {
+                result.completeExceptionally(failure);
+            }
+        });
+        return result;
+    }
+
+    private void pollActivation(DesktopInstance running) {
+        try {
+            if (running.takeOpenRequest()) {
+                Platform.runLater(this::openManagement);
+            }
+        } catch (IOException failure) {
+            if (!exiting) {
+                LOG.log(System.Logger.Level.WARNING, "Cannot read desktop activation", failure);
+            }
+        }
+    }
+
+    private void openManagement() {
+        if (management == null || exiting) {
+            return;
+        }
+        try {
+            Desktop.getDesktop().browse(management.origin());
+        } catch (IOException | UnsupportedOperationException failure) {
+            showError("无法打开默认浏览器，请检查 Windows 的默认浏览器设置。");
         }
     }
 
@@ -486,6 +552,9 @@ public final class DesktopApp extends Application {
      * that group again after an add, rename or delete; null falls back to the first group.
      */
     private void reloadGroups(GroupId preferred) {
+        if (service != null) {
+            config = service.configuration();
+        }
         List<DesktopGroup> groups = config.groups();
         DesktopGroup selection = preferred == null ? null : config.findGroup(preferred).orElse(null);
         if (selection == null && !groups.isEmpty()) {
@@ -565,27 +634,29 @@ public final class DesktopApp extends Application {
     }
 
     private void openWindow(Stage stage) {
+        if (!security.hasLocalPassword()) {
+            openManagement();
+            return;
+        }
         if (stage.isShowing()) {
+            reloadGroups(selectedGroupId);
             stage.toFront();
             stage.requestFocus();
             return;
         }
-        if (security.hasLocalPassword()) {
-            if (!LocalPasswordDialog.unlock(security, () -> {
-                closeResources();
-                try {
-                    // Every configured root is a user directory and survives the reset.
-                    DesktopReset.reset(config.dataDir(),
-                            config.groups().stream().map(DesktopGroup::root).toList());
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
-            })) {
-                return;
+        if (!LocalPasswordDialog.unlock(security, () -> {
+            closeResources();
+            try {
+                // Every configured root is a user directory and survives the reset.
+                DesktopReset.reset(config.dataDir(),
+                        config.groups().stream().map(DesktopGroup::root).toList());
+            } catch (Exception e) {
+                throw new RuntimeException(e);
             }
-        } else if (!LocalPasswordDialog.setup(security)) {
+        })) {
             return;
         }
+        reloadGroups(selectedGroupId);
         stage.show();
         stage.toFront();
         refreshAsync();
@@ -593,7 +664,12 @@ public final class DesktopApp extends Application {
 
     @Override
     public void stop() {
-        closeResources();
+        exiting = true;
+        try {
+            closeResources();
+        } finally {
+            releaseInstance();
+        }
     }
 
     private void syncAsync() {
@@ -1788,7 +1864,8 @@ public final class DesktopApp extends Application {
                             "同步根与其他同步组重叠：每个目录只能属于一个同步组");
                 }
                 Files.createDirectories(root);
-                config = config.addGroup(new DesktopGroup(groupId, nameField.getText(), root));
+                config = service.changeConfig(current -> current.addGroup(
+                        new DesktopGroup(groupId, nameField.getText(), root)));
                 added.set(groupId);
             } catch (Exception e) {
                 error.setText("添加失败: " + addGroupFailure(e));
@@ -1910,7 +1987,7 @@ public final class DesktopApp extends Application {
         Button saveButton = (Button) dialog.getDialogPane().lookupButton(save);
         saveButton.addEventFilter(ActionEvent.ACTION, event -> {
             try {
-                config = config.renameGroup(group.id(), nameField.getText());
+                config = service.changeConfig(current -> current.renameGroup(group.id(), nameField.getText()));
             } catch (Exception e) {
                 error.setText("保存失败: " + e.getMessage());
                 event.consume();
@@ -1920,7 +1997,7 @@ public final class DesktopApp extends Application {
         toggleButton.addEventFilter(ActionEvent.ACTION, event -> {
             event.consume();
             try {
-                config = config.setGroupEnabled(group.id(), !group.enabled());
+                config = service.changeConfig(current -> current.setGroupEnabled(group.id(), !group.enabled()));
                 toggled.set(true);
                 dialog.close();
             } catch (Exception e) {
@@ -2092,6 +2169,7 @@ public final class DesktopApp extends Application {
     private void restart(Stage stage, String executable) {
         exiting = true;
         closeResources();
+        releaseInstance();
         if (executable != null) {
             try {
                 new ProcessBuilder(executable, "--data",
@@ -2185,7 +2263,7 @@ public final class DesktopApp extends Application {
                 }
             }
         });
-        trayIcon.addActionListener(event -> Platform.runLater(() -> openWindow(stage)));
+        trayIcon.addActionListener(event -> Platform.runLater(this::openManagement));
         try {
             SystemTray.getSystemTray().add(trayIcon);
         } catch (AWTException e) {
@@ -2200,13 +2278,16 @@ public final class DesktopApp extends Application {
         popup.setFont(font);
         popup.setBackground(new Color(0xFBFAF6));
         popup.setBorder(BorderFactory.createLineBorder(new Color(0xD9D3C7)));
-        JMenuItem open = trayItem("打开", font);
-        JMenuItem sync = trayItem("立即同步", font);
+        JMenuItem open = trayItem("打开浏览器管理页", font);
+        JMenuItem legacy = trayItem("打开旧版管理工具", font);
+        JMenuItem sync = trayItem("全部同步", font);
         JMenuItem exitItem = trayItem("退出", font);
-        open.addActionListener(action -> Platform.runLater(() -> openWindow(stage)));
-        sync.addActionListener(action -> Platform.runLater(this::syncAsync));
+        open.addActionListener(action -> Platform.runLater(this::openManagement));
+        legacy.addActionListener(action -> Platform.runLater(() -> openWindow(stage)));
+        sync.addActionListener(action -> Platform.runLater(this::syncAllAsync));
         exitItem.addActionListener(action -> Platform.runLater(() -> exit(stage)));
         popup.add(open);
+        popup.add(legacy);
         popup.add(sync);
         popup.addSeparator();
         popup.add(exitItem);
@@ -2262,13 +2343,21 @@ public final class DesktopApp extends Application {
 
     private void exit(Stage stage) {
         exiting = true;
-        closeResources();
+        stop();
         stage.close();
         Platform.exit();
         System.exit(0);
     }
 
     private void closeResources() {
+        if (sessionListener != null) {
+            Desktop.getDesktop().removeAppEventListener(sessionListener);
+            sessionListener = null;
+        }
+        if (management != null) {
+            management.close();
+            management = null;
+        }
         if (statusScheduler != null) {
             statusScheduler.shutdownNow();
         }
@@ -2276,6 +2365,7 @@ public final class DesktopApp extends Application {
             worker.shutdownNow();
         }
         if (service != null) {
+            config = service.configuration();
             service.close();
             service = null;
         }
@@ -2291,6 +2381,18 @@ public final class DesktopApp extends Application {
         trayMenuOwner = null;
         if (menuOwner != null) {
             SwingUtilities.invokeLater(menuOwner::dispose);
+        }
+    }
+
+    private void releaseInstance() {
+        if (instance != null) {
+            try {
+                instance.close();
+            } catch (IOException failure) {
+                LOG.log(System.Logger.Level.WARNING, "Cannot release desktop instance lock", failure);
+            } finally {
+                instance = null;
+            }
         }
     }
 
