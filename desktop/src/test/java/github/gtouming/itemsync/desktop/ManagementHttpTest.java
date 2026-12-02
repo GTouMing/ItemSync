@@ -58,6 +58,36 @@ class ManagementHttpTest {
         }
     }
 
+    @Test void renamesOnlyTheAuthorizedLocalGroupAndPersistsTheName() throws Exception {
+        var original = new DesktopGroup(GroupId.parse("test0001"), "Archive", temp.resolve("archive"), false);
+        var other = new DesktopGroup(GroupId.parse("test0002"), "Work", temp.resolve("work"), false);
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(original, other), 47800, "", Duration.ofSeconds(30));
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(config.dataDir()), service)) {
+            String rename = "/groups/test0001/rename";
+            assertEquals(401, post(http, rename, "Renamed", null).statusCode());
+            var setup = post(http, "/setup", UUID.randomUUID().toString(), null);
+            assertEquals(200, setup.statusCode());
+            String session = setup.body();
+            assertEquals(404, post(http, "/groups/missing1/rename", "Renamed", session).statusCode());
+            for (String invalid : List.of("  ", "bad\nname", "a".repeat(81), "\u5f52".repeat(107))) {
+                assertEquals(400, post(http, rename, invalid, session).statusCode());
+            }
+            assertEquals(List.of(original, other), DesktopConfig.load(config.dataDir()).groups());
+            var renamed = new DesktopGroup(original.id(), "\u5f52\u6863\u7ec4", original.root(), original.enabled());
+            var saved = post(http, rename, "  \u5f52\u6863\u7ec4  ", session);
+            assertEquals(200, saved.statusCode());
+            assertEquals(renamed.name(), saved.body());
+            assertEquals(List.of(renamed, other), DesktopConfig.load(config.dataDir()).groups());
+            var groups = JsonParser.parseString(post(http, "/groups", "", session).body()).getAsJsonArray();
+            assertEquals(renamed.name(), groups.get(0).getAsJsonObject().get("name").getAsString());
+            assertTrue(service.groupRuntimes().isEmpty());
+            http.desktopActive(false);
+            assertEquals(401, post(http, rename, "Locked", session).statusCode());
+            assertEquals(List.of(renamed, other), DesktopConfig.load(config.dataDir()).groups());
+        }
+    }
+
     @Test void navigationTicketCanOnlyAdmitOneIndependentPage() throws Exception {
         var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
         try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());

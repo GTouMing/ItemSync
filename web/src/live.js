@@ -1,17 +1,52 @@
-import { createApp, ref, shallowRef, computed, onMounted, onUnmounted } from 'vue';
-import { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings } from '@lucide/vue';
+import { createApp, ref, shallowRef, computed, nextTick, onMounted, onUnmounted } from 'vue';
+import { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil } from '@lucide/vue';
 import { render } from './page.html';
 import { devicePage } from './devices.js';
 import './style.css';
 
-createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings }, setup() {
+createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil }, setup() {
   const scenario = ref('checking'), password = ref(''), error = ref(''), busy = ref(false);
   const groups = ref([]), pageState = shallowRef(), deleted = ref(false);
   const form = ref(''), name = ref(''), groupId = ref(''), root = ref(''), editing = ref(false);
+  const nameField = ref(null), renameButton = ref(null);
   const settingsOpen = ref(false), autostart = shallowRef(null), autostartBusy = ref(false), autostartError = ref('');
   let draft = 0, picking = false;
   function begin(mode) {
     ++draft; picking = false; form.value = mode; name.value = ''; groupId.value = ''; root.value = ''; error.value = ''; editing.value = false;
+  }
+  async function openRename() {
+    const target = groups.value.find(g => g.id === pageState.value.group);
+    if (!target) return;
+    begin('rename'); name.value = target.name;
+    await nextTick(); nameField.value?.focus();
+  }
+  async function closeEditor() {
+    const restoreFocus = form.value === 'rename';
+    begin('');
+    if (restoreFocus) { await nextTick(); renameButton.value?.focus(); }
+  }
+  async function rename() {
+    if (editing.value || !name.value.trim()) return;
+    const id = previous, current = draft, version = epoch;
+    const inContext = () => current === draft && version === epoch;
+    editing.value = true; error.value = '';
+    try {
+      const r = await api('/groups/' + encodeURIComponent(id) + '/rename', name.value.trim());
+      if (!inContext()) return;
+      if (r.status === 401) { hide('locked'); return; }
+      if (r.status === 404) {
+        select(null); groups.value = groups.value.filter(g => g.id !== id); deleted.value = true; return;
+      }
+      if (r.status === 400) { error.value = '请输入 1 到 80 个字符，不含控制字符。'; return; }
+      if (r.status !== 200) throw r;
+      const saved = await r.text();
+      if (!saved.trim()) throw new SyntaxError();
+      if (!inContext()) return;
+      groups.value = groups.value.map(g => g.id === id ? { ...g, name: saved } : g);
+      await closeEditor();
+    } catch {
+      if (inContext()) error.value = '无法确认保存结果，请重新载入管理页确认组名。';
+    } finally { if (inContext()) editing.value = false; }
   }
   async function pick() {
     if (editing.value) return;
@@ -166,7 +201,7 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
     ++epoch; groups.value = []; scenario.value = reason; password.value = ''; busy.value = false;
     settingsOpen.value = false; autostart.value = null; autostartBusy.value = false; autostartError.value = '';
     if (reason === 'locked') { begin(''); token = ''; previous = null; deleted.value = false; page.clear(); }
-    else page.conceal();
+    else { if (form.value === 'rename') begin(''); page.conceal(); }
   }
   async function retry() {
     const version = ++epoch;
@@ -224,6 +259,7 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
     window.removeEventListener('blur', blur); window.removeEventListener('focus', focus);
     window.removeEventListener('pagehide', leave); window.removeEventListener('pageshow', restored); leave(); });
   return { live: true, form, name, groupId, root, editing, begin, pick, add, scenario, password, error, busy, enter, retry, select, refresh, groups, pageState, deleted,
+    nameField, renameButton, openRename, closeEditor, rename,
     settingsOpen, toggleSettings, autostart, autostartBusy, autostartError, loadAutostart, changeAutostart,
     blocked: computed(() => scenario.value !== 'normal'), group: computed(() => groups.value.find(g => g.id === pageState.value.group)),
     time: t => new Date(t).toLocaleTimeString('zh-CN', { hour12: false }) };

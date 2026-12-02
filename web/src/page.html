@@ -14,7 +14,7 @@
 <main v-else class="workspace" :class="{ detail: group || form }">
   <aside><div class="sectionhead"><h2>同步组</h2><span class="count">{{ groups.length }}</span></div>
     <p v-if="live && deleted" class="notice" role="status">该组已删除</p>
-    <nav aria-label="同步组"><button v-for="g in groups" :key="g.id" class="grouprow" :aria-current="g.id === group?.id && !form ? 'true' : undefined" @click="select(g.id)">
+    <nav aria-label="同步组"><button v-for="g in groups" :key="g.id" class="grouprow" :aria-current="g.id === group?.id && (!form || form === 'rename') ? 'true' : undefined" :disabled="form === 'rename' && editing" @click="select(g.id)">
       <Folder aria-hidden="true"/><span><strong>{{ g.name }}</strong><small>{{ g.id }}</small></span><span v-if="!g.enabled" class="tag">已停用</span>
     </button></nav><p v-if="!groups.length">暂无同步组</p>
     <div class="actions"><button :disabled="live && editing" @click="begin('create')"><Plus/>创建组</button><button :disabled="live && editing" @click="begin('join')"><LogIn/>加入组</button></div>
@@ -33,15 +33,23 @@
       </section>
     </div>
   </aside>
-  <section class="content"><button v-if="group || form" class="back" @click="select(null)"><ArrowLeft/>组列表</button>
-    <form v-if="form" class="editor" @submit.prevent="add"><h1>{{ form === 'create' ? '创建同步组' : '加入同步组' }}</h1>
+  <section class="content"><button v-if="group || form" class="back" :disabled="form === 'rename' && editing" @click="select(null)"><ArrowLeft/>组列表</button>
+    <form v-if="form === 'rename'" class="editor" @submit.prevent="rename"><h1>修改本机组名</h1>
+      <label>本机组名<input ref="nameField" v-model="name" required maxlength="80" :readonly="editing"></label>
+      <p v-if="error" role="alert">{{ error }}</p>
+      <div class="actions"><button class="primary" type="submit" :disabled="editing || !name.trim()">{{ editing ? '正在保存…' : '保存' }}</button><button type="button" :disabled="editing" @click="closeEditor">取消</button></div>
+    </form>
+    <form v-else-if="form" class="editor" @submit.prevent="add"><h1>{{ form === 'create' ? '创建同步组' : '加入同步组' }}</h1>
       <label>本机组名<input v-model="name" required maxlength="80"></label><label v-if="form === 'join'">组 ID<input v-model="groupId" required maxlength="8" pattern="[0-9a-z]{8}"></label>
       <label>同步根<input :value="live ? root : '示例目录（不访问磁盘）'" readonly></label>
       <template v-if="live"><button type="button" :disabled="editing" @click="pick"><Folder/>选择目录</button><p>新组在重启 ItemSync 后开始发现设备和同步。</p></template>
       <p v-if="error" role="alert">{{ error }}</p><div class="actions"><button class="primary" type="submit" :disabled="live && (editing || !root)">{{ form === 'create' ? '创建' : '加入' }}</button><button type="button" :disabled="live && editing" @click="live ? begin('') : form = ''">取消</button></div>
     </form>
     <template v-else-if="group"><div class="kicker"><Folder/> 同步组 <span>/</span> {{group.id}}</div>
-      <div class="title"><h1>{{ group.name }}</h1><button @click="refresh" :disabled="pageState.phase === 'loading'"><RefreshCw/>刷新</button></div>
+      <div class="title"><h1>{{ group.name }}</h1><div class="group-tools">
+        <button v-if="live" ref="renameButton" type="button" title="修改本机组名" aria-label="修改本机组名" @click="openRename"><Pencil aria-hidden="true"/></button>
+        <button @click="refresh" :disabled="pageState.phase === 'loading'"><RefreshCw/>刷新</button>
+      </div></div>
       <p v-if="!group.enabled" class="notice">该组已停用，不更新在线状态。</p>
       <div class="sectionhead"><h2>组内设备</h2><span v-if="pageState.updated !== null" class="count">{{ pageState.rows.length }}</span></div>
       <div role="status"><p class="notice" v-if="pageState.phase === 'stale'">刷新失败。以下在线和信任状态均为上次结果。</p><p v-if="pageState.phase === 'failed'">设备列表加载失败，请重试。</p><p v-if="pageState.phase === 'loading'">正在读取设备列表…</p></div>

@@ -5,10 +5,13 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import github.gtouming.itemsync.domain.identity.GroupId;
 import github.gtouming.itemsync.platform.desktop.DesktopSecurity;
+import github.gtouming.itemsync.platform.desktop.DesktopGroup;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Arrays;
@@ -107,6 +110,8 @@ final class ManagementHttp implements AutoCloseable {
             Object result;
             if (path.equals("/root/pick") || path.equals("/root/result") || path.equals("/groups/create") || path.startsWith("/groups/join/")) {
                 editGroup(ex, path, token); return;
+            } else if (path.matches("/groups/[a-z0-9]{8}/rename")) {
+                renameGroup(ex, GroupId.parse(path.substring(8, 16)), token); return;
             } else if (path.equals("/settings/autostart") || path.equals("/settings/autostart/update")) {
                 manageAutostart(ex, token, path.endsWith("/update")); return;
             } else if (path.equals("/groups")) {
@@ -160,13 +165,47 @@ final class ManagementHttp implements AutoCloseable {
         send(ex, "application/json", json.toJson(state).getBytes(StandardCharsets.UTF_8));
     }
 
+    private static String readGroupName(HttpExchange ex) throws IOException {
+        byte[] bytes = ex.getRequestBody().readNBytes(321);
+        if (bytes.length > 320) return null;
+        try {
+            String name = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().strip();
+            return name.isEmpty() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl) ? null : name;
+        } catch (CharacterCodingException invalid) {
+            return null;
+        }
+    }
+
+    private void renameGroup(HttpExchange ex, GroupId id, String token) throws IOException {
+        if (!"text/plain;charset=UTF-8".equalsIgnoreCase(ex.getRequestHeaders().getFirst("Content-Type"))) {
+            status(ex, 415); return;
+        }
+        String name = readGroupName(ex);
+        if (name == null) { status(ex, 400); return; }
+        DesktopGroup renamed;
+        try {
+            synchronized (sessions) {
+                if (!valid(token)) { status(ex, 401); return; }
+                renamed = service.changeConfig(current -> current.groups().stream().anyMatch(g -> g.id().equals(id))
+                                ? current.renameGroup(id, name) : current)
+                        .groups().stream().filter(g -> g.id().equals(id)).findFirst().orElse(null);
+            }
+        } catch (IOException failure) {
+            System.getLogger(ManagementHttp.class.getName()).log(System.Logger.Level.WARNING,
+                    "Group rename failed: {0}", failure.getClass().getSimpleName());
+            status(ex, 500); return;
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        if (renamed == null) { status(ex, 404); return; }
+        send(ex, "text/plain", renamed.name().getBytes(StandardCharsets.UTF_8));
+    }
+
     private void editGroup(HttpExchange ex, String path, String token) throws IOException {
         boolean save = path.startsWith("/groups/");
         String name = null;
         if (save) {
-            byte[] bytes = ex.getRequestBody().readNBytes(321);
-            name = new String(bytes, StandardCharsets.UTF_8).strip();
-            if (bytes.length > 320 || name.isEmpty() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl)
+            name = readGroupName(ex);
+            if (name == null
                     || (!path.equals("/groups/create") && !path.matches("/groups/join/[a-z0-9]{8}"))) { status(ex, 400); return; }
         }
         synchronized (sessions) {
@@ -208,7 +247,7 @@ final class ManagementHttp implements AutoCloseable {
         if (nextAttempt != 0 && now - nextAttempt < 0) { status(ex, 429); return; }
         byte[] bytes = ex.getRequestBody().readNBytes(4097);
         if (bytes.length > 4096) { Arrays.fill(bytes, (byte) 0); status(ex, 413); return; }
-        var chars = StandardCharsets.UTF_8.decode(java.nio.ByteBuffer.wrap(bytes));
+        var chars = StandardCharsets.UTF_8.decode(ByteBuffer.wrap(bytes));
         char[] password = new char[chars.remaining()];
         chars.get(password);
         Arrays.fill(chars.array(), '\0'); Arrays.fill(bytes, (byte) 0);

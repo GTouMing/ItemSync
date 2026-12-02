@@ -6,3 +6,4 @@
 .setting-toggle{display:flex;align-items:center;gap:.55rem}
 .setting-toggle input{width:auto;margin:0;accent-color:var(--accent)}
 .setting-toggle:has(input:disabled){color:var(--muted)}
+.group-tools{display:flex;align-items:center;gap:.45rem;flex:none}
