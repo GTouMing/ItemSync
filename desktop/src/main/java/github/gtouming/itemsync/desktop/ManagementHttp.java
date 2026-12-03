@@ -9,6 +9,7 @@ import github.gtouming.itemsync.domain.identity.DeviceId;
 import github.gtouming.itemsync.domain.identity.GroupId;
 import github.gtouming.itemsync.domain.identity.ItemId;
 import github.gtouming.itemsync.domain.identity.TriggerId;
+import github.gtouming.itemsync.domain.identity.VersionId;
 import github.gtouming.itemsync.domain.model.SyncRun;
 import github.gtouming.itemsync.domain.model.Trigger;
 import github.gtouming.itemsync.sync.state.ConflictResolver;
@@ -128,6 +129,8 @@ final class ManagementHttp implements AutoCloseable {
                 editGroup(ex, path, token); return;
             } else if (path.matches("/groups/[a-z0-9]{8}/rename")) {
                 renameGroup(ex, GroupId.parse(path.substring(8, 16)), token); return;
+            } else if (path.matches("/groups/[a-z0-9]{8}/root")) {
+                changeGroupRoot(ex, GroupId.parse(path.substring(8, 16)), token); return;
             } else if (path.matches("/groups/[a-z0-9]{8}/enabled")) {
                 setGroupEnabled(ex, GroupId.parse(path.substring(8, 16)), token); return;
             } else if (path.matches("/groups/[a-z0-9]{8}/removal")) {
@@ -191,6 +194,9 @@ final class ManagementHttp implements AutoCloseable {
                 } catch (IllegalArgumentException unknown) {
                     status(ex, 404); return;
                 }
+            } else if (path.matches("/versions/[a-z0-9]{8}/[^/]{1,64}/[^/]{1,64}/restore")) {
+                String[] parts = path.split("/");
+                restoreVersion(ex, GroupId.parse(parts[2]), parts[3], parts[4], token); return;
             } else if (path.matches("/rules/[a-z0-9]{8}")) {
                 GroupId group = GroupId.parse(path.substring(7));
                 if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
@@ -277,6 +283,34 @@ final class ManagementHttp implements AutoCloseable {
         }
     }
 
+    /**
+     * Restores an older version of one file. The restore writes into the sync root, so it is
+     * refused for a group that has a pending removal.
+     */
+    private void restoreVersion(HttpExchange ex, GroupId group, String item, String version,
+                                String token) throws IOException {
+        if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+        synchronized (sessions) {
+            if (!valid(token)) { status(ex, 401); return; }
+            if (service.removalStateOf(group) != GroupRuntime.RemovalState.NONE) {
+                status(ex, 409); return;
+            }
+        }
+        try {
+            service.restoreVersion(group, new ItemId(item), new VersionId(version));
+        } catch (IllegalArgumentException unknown) {
+            status(ex, 404); return;
+        } catch (IOException failure) {
+            status(ex, 404); return;
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        send(ex, "application/json", json.toJson(Map.of("group", group.value(),
+                "versions", service.versions(group, new ItemId(item)).stream()
+                        .map(v -> Map.of("id", v.id().value(), "size", v.size(),
+                                "mtime", v.mtime().toString()))
+                        .toList())).getBytes(StandardCharsets.UTF_8));
+    }
+
     /** One group's status as plain values; the record holds a Path and a run record. */
     private static Map<String, Object> describeStatus(DesktopService.Status status,
                                                       boolean running) {
@@ -304,6 +338,44 @@ final class ManagementHttp implements AutoCloseable {
             row.put("lastRun", lastRun);
         }
         return row;
+    }
+
+    /**
+     * Moves a group to a new sync root through the same directory chooser the create and
+     * join flow uses. The group's metadata is cleared first, because a moved root has no
+     * shared history with the old one; its files are left where they are.
+     */
+    private void changeGroupRoot(HttpExchange ex, GroupId group, String token) throws IOException {
+        if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+        // The page picks the directory through the same /root/pick flow create and join use.
+        Path root;
+        CompletableFuture<Path> chosen;
+        synchronized (sessions) {
+            if (!valid(token)) { status(ex, 401); return; }
+            chosen = roots.get(token);
+            if (chosen == null) { status(ex, 409); return; }
+            if (!chosen.isDone()) { status(ex, 202); return; }
+            try {
+                root = chosen.join();
+            } catch (CompletionException failed) {
+                roots.remove(token); status(ex, 500); return;
+            }
+            roots.remove(token);
+        }
+        if (root == null) { status(ex, 204); return; }
+        try {
+            service.changeGroupRoot(group, root);
+        } catch (IllegalArgumentException invalid) {
+            status(ex, 400); return;
+        } catch (IOException failure) {
+            System.getLogger(ManagementHttp.class.getName()).log(System.Logger.Level.WARNING,
+                    "Changing a group root failed: {0}", failure.getClass().getSimpleName());
+            status(ex, 500); return;
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        send(ex, "application/json", json.toJson(Map.of("group", group.value(),
+                "root", root.toString(), "appliesOnRestart", true))
+                .getBytes(StandardCharsets.UTF_8));
     }
 
     /**

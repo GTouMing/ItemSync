@@ -326,6 +326,44 @@ class ManagementHttpTest {
         } finally { java.util.Arrays.fill(key, '\0'); }
     }
 
+    @Test void changingAGroupRootReusesThePickerAndRequiresAFreshChoice() throws Exception {
+        Path data = temp.resolve("data");
+        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var archiveRoot = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
+        var movedRoot = java.nio.file.Files.createDirectory(temp.resolve("moved")).toRealPath();
+        var choice = new java.util.concurrent.atomic.AtomicReference<>(archiveRoot);
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(data), service,
+                     () -> java.util.concurrent.CompletableFuture.completedFuture(choice.get()))) {
+            var setup = post(http, "/setup", UUID.randomUUID().toString(), null);
+            assertEquals(200, setup.statusCode());
+            String session = setup.body();
+            assertEquals(202, post(http, "/root/pick", "", session).statusCode());
+            var create = post(http, "/groups/create", "Archive", session);
+            assertEquals(200, create.statusCode());
+            GroupId group = GroupId.parse(create.body());
+            String rootPath = "/groups/" + group.value() + "/root";
+
+            assertEquals(401, post(http, rootPath, "", null).statusCode());
+            assertEquals(404, post(http, "/groups/missing1/root", "", session).statusCode());
+            // No picker was opened, so there is no root to apply.
+            assertEquals(409, post(http, rootPath, "", session).statusCode());
+
+            choice.set(movedRoot);
+            assertEquals(202, post(http, "/root/pick", "", session).statusCode());
+            var moved = post(http, rootPath, "", session);
+            assertEquals(200, moved.statusCode());
+            var movedBody = JsonParser.parseString(moved.body()).getAsJsonObject();
+            assertEquals(movedRoot.toString(), movedBody.get("root").getAsString());
+            assertTrue(movedBody.get("appliesOnRestart").getAsBoolean());
+            assertEquals(movedRoot, DesktopConfig.load(data).groups().get(0).root());
+            // The choice is consumed: the same call cannot be replayed.
+            assertEquals(409, post(http, rootPath, "", session).statusCode());
+            // The old directory keeps its files.
+            assertTrue(java.nio.file.Files.isDirectory(archiveRoot));
+        }
+    }
+
     @Test void statusAndEnabledRoutesReportTheGroupWithoutClaimingALiveChange() throws Exception {
         Path data = temp.resolve("data");
         var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));

@@ -11,6 +11,7 @@ import github.gtouming.itemsync.domain.model.Conflict;
 import github.gtouming.itemsync.domain.model.FileVersion;
 import github.gtouming.itemsync.domain.model.GroupDevice;
 import github.gtouming.itemsync.domain.model.Item;
+import github.gtouming.itemsync.domain.model.SyncRoot;
 import github.gtouming.itemsync.domain.model.SyncRun;
 import github.gtouming.itemsync.domain.model.Trigger;
 import github.gtouming.itemsync.domain.model.TriggerType;
@@ -317,6 +318,36 @@ public final class DesktopService implements AutoCloseable {
                 catch (IOException rollback) { failure.addSuppressed(rollback); }
             }
         }
+    }
+
+    /**
+     * Points one group at a new sync root and clears the metadata that described the old
+     * one. The old root keeps its files; a moved group has no history it could replay there.
+     * The new root takes effect on the next start, because the group is mounted on the root
+     * it was opened with.
+     */
+    public synchronized void changeGroupRoot(GroupId groupId, Path root) throws IOException {
+        if (closed) throw new IOException("the desktop service is closed");
+        Objects.requireNonNull(root, "root");
+        DesktopGroup group = groups().stream().filter(g -> g.id().equals(groupId)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Unknown group"));
+        Path selected = root.toRealPath();
+        if (!Files.isDirectory(selected)) {
+            throw new IllegalArgumentException("invalid sync root");
+        }
+        // withGroups rejects a root that is nested with, or equal to, another group's.
+        DesktopConfig candidate = config.changeRoot(groupId, selected);
+        if (!selected.equals(group.root())) {
+            storeLock.lock();
+            try {
+                GroupDataReset.reset(store, groupId,
+                        new SyncRoot(selected.toString(), group.name(), null));
+            } finally {
+                storeLock.unlock();
+            }
+        }
+        candidate.save();
+        config = candidate;
     }
 
     record DeviceRow(String id, String name, String presence, boolean locallyTrusted,
