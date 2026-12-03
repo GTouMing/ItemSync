@@ -1,14 +1,20 @@
 package github.gtouming.itemsync.desktop;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import github.gtouming.itemsync.domain.identity.ConflictId;
 import github.gtouming.itemsync.domain.identity.DeviceId;
 import github.gtouming.itemsync.domain.identity.GroupId;
+import github.gtouming.itemsync.domain.identity.ItemId;
+import github.gtouming.itemsync.domain.identity.TriggerId;
+import github.gtouming.itemsync.domain.model.Trigger;
 import github.gtouming.itemsync.sync.state.ConflictResolver;
 import github.gtouming.itemsync.sync.engine.SyncRunResult;
 import github.gtouming.itemsync.sync.engine.group.GroupRuntime;
+import github.gtouming.itemsync.sync.trigger.TriggerConfig;
+import github.gtouming.itemsync.sync.trigger.TriggerConfigCodec;
 import github.gtouming.itemsync.platform.desktop.DesktopSecurity;
 import github.gtouming.itemsync.platform.desktop.DesktopGroup;
 import java.io.IOException;
@@ -19,9 +25,11 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -133,10 +141,48 @@ final class ManagementHttp implements AutoCloseable {
                 syncAll(ex, token); return;
             } else if (path.equals("/groups")) {
                 result = service.groups().stream().map(g -> Map.of("id", g.id().value(), "name", g.name(), "enabled", g.enabled())).toList();
+            } else if (path.matches("/history/[a-z0-9]{8}")) {
+                GroupId group = GroupId.parse(path.substring(9));
+                if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+                result = Map.of("group", group.value(), "items",
+                        service.historyItems(group).stream()
+                                .map(item -> Map.of("id", item.id().value(),
+                                        "path", item.path().value()))
+                                .toList());
+            } else if (path.matches("/versions/[a-z0-9]{8}/[^/]{1,64}")) {
+                String[] parts = path.split("/");
+                GroupId group = GroupId.parse(parts[2]);
+                if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+                try {
+                    result = Map.of("group", group.value(),
+                            "versions", service.versions(group, new ItemId(parts[3])).stream()
+                                    .map(version -> {
+                                        Map<String, Object> row = new LinkedHashMap<>();
+                                        row.put("id", version.id().value());
+                                        row.put("size", version.size());
+                                        row.put("mtime", version.mtime().toString());
+                                        row.put("createdAt", version.createdAt().toString());
+                                        return row;
+                                    }).toList());
+                } catch (IllegalArgumentException unknown) {
+                    status(ex, 404); return;
+                }
+            } else if (path.matches("/rules/[a-z0-9]{8}")) {
+                GroupId group = GroupId.parse(path.substring(7));
+                if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+                result = Map.of("group", group.value(), "rules", rulesOf(group));
+            } else if (path.matches("/rules/[a-z0-9]{8}/add")) {
+                addRule(ex, GroupId.parse(path.split("/")[2]), token); return;
+            } else if (path.matches("/rules/[a-z0-9]{8}/[^/]{1,64}/enabled")) {
+                String[] parts = path.split("/");
+                setRuleEnabled(ex, GroupId.parse(parts[2]), parts[3], token); return;
+            } else if (path.matches("/rules/[a-z0-9]{8}/[^/]{1,64}/delete")) {
+                deleteRule(ex, GroupId.parse(path.split("/")[2]), path.split("/")[3], token); return;
             } else if (path.matches("/conflicts/[a-z0-9]{8}")) {
                 GroupId group = GroupId.parse(path.substring(11));
                 if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
-                result = Map.of("group", group.value(), "conflicts", service.openConflicts(group));
+                result = Map.of("group", group.value(), "conflicts",
+                        describeConflicts(service.openConflicts(group)));
             } else if (path.matches("/conflicts/[a-z0-9]{8}/[^/]{1,64}/resolve")) {
                 resolveConflict(ex, GroupId.parse(path.split("/")[2]), path.split("/")[3], token);
                 return;
@@ -151,6 +197,13 @@ final class ManagementHttp implements AutoCloseable {
             byte[] bytes = json.toJson(result).getBytes(StandardCharsets.UTF_8);
             if (!valid(token)) { status(ex, 401); return; }
             send(ex, "application/json", bytes);
+        } catch (IOException | RuntimeException failure) {
+            // A dropped connection tells the page nothing; a 500 at least names the failure.
+            System.getLogger(ManagementHttp.class.getName()).log(System.Logger.Level.ERROR,
+                    "Management request failed: {0}", failure.getClass().getName());
+            if (ex.getResponseCode() == -1) {
+                try { status(ex, 500); } catch (IOException ignored) { /* connection is gone */ }
+            }
         }
     }
 
@@ -295,6 +348,113 @@ final class ManagementHttp implements AutoCloseable {
     }
 
     /**
+     * The rules of one group, each with its decoded shape so the page does not have to parse
+     * the stored JSON itself. A corrupt rule still appears, marked unreadable, so the page can
+     * offer to delete it.
+     */
+    private List<Map<String, Object>> rulesOf(GroupId group) {
+        List<Map<String, Object>> rules = new ArrayList<>();
+        for (Trigger trigger : service.triggers(group)) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", trigger.id().value());
+            row.put("enabled", trigger.enabled());
+            row.put("kind", trigger.type().name());
+            try {
+                row.put("config", describeConfig(TriggerConfigCodec.decode(trigger.configJson())));
+                row.put("readable", true);
+            } catch (RuntimeException unreadable) {
+                row.put("config", null);
+                row.put("readable", false);
+            }
+            rules.add(row);
+        }
+        return rules;
+    }
+
+    /**
+     * A rule config as the codec's own JSON, parsed into plain values. Re-encoding keeps one
+     * definition of the stored shape; the record types themselves hold {@code java.time}
+     * objects that a generic serializer cannot reflect over.
+     */
+    private static Object describeConfig(TriggerConfig config) {
+        return JsonParser.parseString(TriggerConfigCodec.encode(config));
+    }
+
+    /**
+     * Adds one rule from the JSON body the codec already defines, so the browser and the
+     * stored format cannot drift apart.
+     */
+    private void addRule(HttpExchange ex, GroupId group, String token) throws IOException {
+        if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+        if (!"text/plain;charset=UTF-8".equalsIgnoreCase(
+                ex.getRequestHeaders().getFirst("Content-Type"))) { status(ex, 415); return; }
+        String body = new String(ex.getRequestBody().readNBytes(4097), StandardCharsets.UTF_8);
+        if (body.length() > 4096) { status(ex, 413); return; }
+        TriggerConfig config;
+        try {
+            config = TriggerConfigCodec.decode(body);
+        } catch (RuntimeException invalid) {
+            status(ex, 400); return;
+        }
+        synchronized (sessions) {
+            if (!valid(token)) { status(ex, 401); return; }
+        }
+        try {
+            service.addTrigger(group, config);
+        } catch (IllegalArgumentException unknown) {
+            status(ex, 404); return;
+        } catch (IOException failure) {
+            System.getLogger(ManagementHttp.class.getName()).log(System.Logger.Level.WARNING,
+                    "Adding a rule failed: {0}", failure.getClass().getSimpleName());
+            status(ex, 500); return;
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        send(ex, "application/json", json.toJson(Map.of("group", group.value(),
+                "rules", rulesOf(group))).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void setRuleEnabled(HttpExchange ex, GroupId group, String rule, String token)
+            throws IOException {
+        if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+        if (!"text/plain;charset=UTF-8".equalsIgnoreCase(
+                ex.getRequestHeaders().getFirst("Content-Type"))) { status(ex, 415); return; }
+        String body = new String(ex.getRequestBody().readNBytes(6), StandardCharsets.US_ASCII);
+        if (!body.equals("true") && !body.equals("false")) { status(ex, 400); return; }
+        boolean enabled = body.equals("true");
+        synchronized (sessions) {
+            if (!valid(token)) { status(ex, 401); return; }
+        }
+        try {
+            service.setTriggerEnabled(group, new TriggerId(rule), enabled);
+        } catch (IllegalArgumentException unknown) {
+            status(ex, 404); return;
+        } catch (IOException missing) {
+            status(ex, 404); return;
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        send(ex, "application/json", json.toJson(Map.of("group", group.value(),
+                "rules", rulesOf(group))).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void deleteRule(HttpExchange ex, GroupId group, String rule, String token)
+            throws IOException {
+        if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+        synchronized (sessions) {
+            if (!valid(token)) { status(ex, 401); return; }
+        }
+        try {
+            service.deleteTrigger(group, new TriggerId(rule));
+        } catch (IllegalArgumentException unknown) {
+            status(ex, 404); return;
+        } catch (IOException missing) {
+            status(ex, 404); return;
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        send(ex, "application/json", json.toJson(Map.of("group", group.value(),
+                "rules", rulesOf(group))).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
      * Applies one conflict decision. The body names the resolution so the page never has to
      * guess what a bare POST means.
      */
@@ -331,7 +491,26 @@ final class ManagementHttp implements AutoCloseable {
         }
         if (!valid(token)) { status(ex, 401); return; }
         send(ex, "application/json", json.toJson(Map.of("group", group.value(),
-                "conflicts", service.openConflicts(group))).getBytes(StandardCharsets.UTF_8));
+                "conflicts", describeConflicts(service.openConflicts(group))))
+                .getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Conflict rows as plain values; their records hold paths, versions and instants. */
+    private static List<Map<String, Object>> describeConflicts(
+            List<ConflictResolver.ConflictView> conflicts) {
+        List<Map<String, Object>> rows = new ArrayList<>(conflicts.size());
+        for (ConflictResolver.ConflictView conflict : conflicts) {
+            // HashMap, not Map.of: a conflict legitimately has no copy path or no local side.
+            Map<String, Object> row = new HashMap<>();
+            row.put("id", conflict.id().value());
+            row.put("path", conflict.path().value());
+            row.put("detectedAt", conflict.detectedAt().toString());
+            row.put("copyPath", conflict.copyPath() == null ? null : conflict.copyPath().value());
+            row.put("localVersion", conflict.local() == null ? null : conflict.local().id().value());
+            row.put("remoteVersion", conflict.remote() == null ? null : conflict.remote().id().value());
+            rows.add(row);
+        }
+        return rows;
     }
 
     private void trustDevice(HttpExchange ex, GroupId group, String device, String token)

@@ -326,6 +326,71 @@ class ManagementHttpTest {
         } finally { java.util.Arrays.fill(key, '\0'); }
     }
 
+    @Test void historyAndRuleRoutesServeOnlyTheNamedGroup() throws Exception {
+        Path data = temp.resolve("data");
+        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var root = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
+        var choice = new java.util.concurrent.atomic.AtomicReference<>(root);
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(data), service,
+                     () -> java.util.concurrent.CompletableFuture.completedFuture(choice.get()))) {
+            var setup = post(http, "/setup", UUID.randomUUID().toString(), null);
+            assertEquals(200, setup.statusCode());
+            String session = setup.body();
+            assertEquals(202, post(http, "/root/pick", "", session).statusCode());
+            var create = post(http, "/groups/create", "Archive", session);
+            assertEquals(200, create.statusCode());
+            GroupId group = GroupId.parse(create.body());
+
+            // History: authorized, group scoped, empty before any sync.
+            assertEquals(401, post(http, "/history/" + group.value(), "", null).statusCode());
+            assertEquals(404, post(http, "/history/missing1", "", session).statusCode());
+            var history = post(http, "/history/" + group.value(), "", session);
+            assertEquals(200, history.statusCode());
+            assertEquals(0, JsonParser.parseString(history.body()).getAsJsonObject()
+                    .getAsJsonArray("items").size());
+            assertEquals(404, post(http, "/versions/" + group.value() + "/item-1", "", session)
+                    .statusCode());
+
+            // Rules: empty, then add an alarm from the codec's own JSON, toggle, delete.
+            String rulesPath = "/rules/" + group.value();
+            assertEquals(401, post(http, rulesPath, "", null).statusCode());
+            assertEquals(404, post(http, "/rules/missing1", "", session).statusCode());
+            var empty = post(http, rulesPath, "", session);
+            assertEquals(200, empty.statusCode());
+            assertEquals(0, JsonParser.parseString(empty.body()).getAsJsonObject()
+                    .getAsJsonArray("rules").size());
+
+            String alarm = "{\"type\":\"alarm\",\"days\":[\"MONDAY\"],\"time\":\"07:30\","
+                    + "\"zone\":\"UTC\"}";
+            assertEquals(400, post(http, rulesPath + "/add", "not json", session).statusCode());
+            var added = post(http, rulesPath + "/add", alarm, session);
+            assertEquals(200, added.statusCode());
+            var addedRules = JsonParser.parseString(added.body()).getAsJsonObject()
+                    .getAsJsonArray("rules");
+            assertEquals(1, addedRules.size());
+            var addedRule = addedRules.get(0).getAsJsonObject();
+            assertTrue(addedRule.get("enabled").getAsBoolean());
+            assertTrue(addedRule.get("readable").getAsBoolean());
+            String ruleId = addedRule.get("id").getAsString();
+
+            String toggle = rulesPath + "/" + ruleId + "/enabled";
+            assertEquals(400, post(http, toggle, "maybe", session).statusCode());
+            var disabled = post(http, toggle, "false", session);
+            assertEquals(200, disabled.statusCode());
+            assertFalse(JsonParser.parseString(disabled.body()).getAsJsonObject()
+                    .getAsJsonArray("rules").get(0).getAsJsonObject()
+                    .get("enabled").getAsBoolean());
+
+            assertEquals(200, post(http, rulesPath + "/" + ruleId + "/delete", "", session)
+                    .statusCode());
+            assertEquals(0, JsonParser.parseString(post(http, rulesPath, "", session).body())
+                    .getAsJsonObject().getAsJsonArray("rules").size());
+            assertEquals(404, post(http, rulesPath + "/missing-rule/delete", "", session)
+                    .statusCode());
+        }
+    }
+
     @Test void conflictRoutesListAndResolveOnlyTheNamedGroup() throws Exception {
         Path data = temp.resolve("data");
         var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
