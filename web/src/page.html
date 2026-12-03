@@ -84,7 +84,11 @@
       <section v-if="serverTools" class="panel danger-zone" aria-labelledby="delete-title" :aria-busy="removalBusy">
         <div class="sectionhead"><h2 id="delete-title">删除同步组</h2></div>
         <p class="meta">删除前需要先请本机服务停止该组的同步。</p>
-        <div v-if="removalState === 'idle'" class="actions"><button type="button" class="danger" @click="askRemoval"><Trash2 aria-hidden="true"/>删除该组</button></div>
+        <div v-if="removalState === 'idle' && !removalAsking" class="actions"><button type="button" class="danger" @click="askRemoval"><Trash2 aria-hidden="true"/>删除该组</button></div>
+        <div v-else-if="removalAsking" class="actions">
+          <p class="confirm">删除该同步组？该组本地版本历史将被清除，同步目录中的文件不会被删除。删除期间该组会暂停同步。</p>
+          <div class="actions"><button type="button" class="danger" @click="confirmDelete"><Trash2 aria-hidden="true"/>确认删除</button><button type="button" @click="cancelRemoval">取消</button></div>
+        </div>
         <template v-else>
           <p v-if="removalState === 'requesting'" role="status">正在确认能否删除…</p>
           <p v-else-if="removalState === 'waiting'" role="status">正在等待当前同步结束</p>
@@ -92,6 +96,7 @@
           <p v-else-if="removalState === 'deleting'" role="status">正在删除…</p>
           <template v-else-if="removalState === 'ready'">
             <p class="confirm">该组本地版本历史将被清除，同步目录中的文件不会被删除。</p>
+            <p class="notice">该组已暂停同步，直到你确认删除或取消删除。</p>
             <div class="actions"><button type="button" class="danger" :disabled="removalBusy" @click="confirmDelete"><Trash2 aria-hidden="true"/>确认删除</button></div>
           </template>
           <template v-else-if="removalState === 'failed'">
@@ -99,7 +104,7 @@
           </template>
           <p v-if="removalNote" class="meta" role="status">{{ removalNote }}</p>
           <p v-if="removalError" class="notice" role="alert">{{ removalError }}</p>
-          <div class="actions"><button v-if="removalState !== 'ready'" type="button" :disabled="removalBusy" @click="cancelRemoval">取消删除</button>
+          <div class="actions"><button v-if="removalState !== 'deleting'" type="button" :disabled="removalBusy" @click="cancelRemoval">取消删除</button>
             <button v-if="removalState === 'lapsed' || removalState === 'refused'" type="button" :disabled="removalBusy" @click="retryRemoval">重新开始删除</button>
           </div>
         </template>

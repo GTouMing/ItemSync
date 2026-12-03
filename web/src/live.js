@@ -281,9 +281,13 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
   const serverTools = true;
   const conflictSupported = !android;
 
+  /**
+   * Asks the question only. Nothing is sent and the group keeps syncing, so a user who changes
+   * their mind costs nothing and never leaves the group frozen.
+   */
   function askRemoval() {
     if (!serverTools || !previous) return;
-    return removal.begin(previous);
+    return removal.ask(previous);
   }
   async function requestSync() {
     if (!serverTools || !previous) return;
@@ -307,6 +311,8 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
   }
   async function confirmDelete() {
     if (!serverTools) return;
+    // The question was answered: now the group is frozen and the server is asked.
+    if (removal.asking.value) return removal.begin(removal.group.value);
     const group = removal.group.value;
     const { outcome } = await removal.confirm();
     if (outcome === 'deleted' && group) forgetGroup(group);
@@ -434,6 +440,7 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
     allSyncError: computed(() => sync.error.value?.scope === 'all' ? sync.error.value.text : ''),
     conflictState, conflictBusy: conflictHit.busy, conflictError: conflictHit.error, resolutions, resolveConflict,
     removalState: removal.state, removalError: removal.error, removalNote: removal.note,
+    removalAsking: removal.asking,
     removalBusy: computed(() => removal.busy),
     askRemoval, retryRemoval, cancelRemoval, confirmDelete,
     blocked: computed(() => scenario.value !== 'normal'), group: computed(() => groups.value.find(g => g.id === pageState.value.group)),

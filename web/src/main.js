@@ -132,6 +132,7 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, R
     allSyncError: computed(() => sync.error.value?.scope === 'all' ? sync.error.value.text : ''),
     conflictState, conflictBusy: conflictHit.busy, conflictError: conflictHit.error, resolutions, resolveConflict,
     removalState: removal.state, removalError: removal.error, removalNote: removal.note,
+    removalAsking: removal.asking,
     removalBusy: computed(() => removal.busy),
     askRemoval, retryRemoval, cancelRemoval, confirmDelete,
     time: stamp => new Date(stamp).toLocaleTimeString('zh-CN', { hour12: false }) };

@@ -16,6 +16,7 @@ test('deleting a group waits for READY, confirms with the warning, and cancels b
     page.setDefaultTimeout(6000);
 
     let removalReplies = ['WAITING', 'WAITING', 'READY'];
+    let removalCalls = 0;
     let deleted = false;
     let deleteStatus = 204;
     let syncFailed = false;
@@ -36,6 +37,7 @@ test('deleting a group waits for READY, confirms with the warning, and cancels b
       if (url === '/status/del00001') return route.fulfill({ json: { group: 'del00001', running: true } });
       if (url === '/groups/del00001/removal') {
         const body = request.postData();
+        removalCalls++;
         if (body === 'cancel') { removalReplies = ['WAITING', 'READY']; return route.fulfill({ json: { state: 'NONE' } }); }
         if (syncFailed) return route.fulfill({ json: { state: 'SYNC_FAILED' } });
         const state = removalReplies.length > 1 ? removalReplies.shift() : removalReplies[0];
@@ -57,6 +59,11 @@ test('deleting a group waits for READY, confirms with the warning, and cancels b
 
     const danger = page.getByRole('region', { name: '删除同步组' });
     await danger.getByRole('button', { name: '删除该组' }).click();
+
+    // The question is asked before anything is sent, so cancelling at this point costs nothing.
+    await danger.getByText(/删除该同步组？/).waitFor();
+    assert.equal(removalCalls, 0);
+    await danger.getByRole('button', { name: '确认删除' }).click();
 
     // Waiting is reported, and the confirmation is not offered yet.
     await danger.getByText('正在等待当前同步结束').waitFor();
@@ -106,6 +113,7 @@ test('a failed sync blocks the delete and offers the cancel', async () => {
 
     const danger = page.getByRole('region', { name: '删除同步组' });
     await danger.getByRole('button', { name: '删除该组' }).click();
+    await danger.getByRole('button', { name: '确认删除' }).click();
     await danger.getByText('该组上一次同步失败，因此不会删除。请先解决同步问题，或取消删除请求。').waitFor();
     // No delete may have been sent, and no confirmation is offered.
     assert.equal(deleteCalls, 0);

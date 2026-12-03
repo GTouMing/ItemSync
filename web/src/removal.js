@@ -61,6 +61,9 @@ export function removalControl({ removal, remove, wait = () => pause(1500), onEx
   const state = ref('idle');
   const error = ref(null);
   const note = ref(null);
+  // The question asked before anything is sent. Freezing the group is what costs the user
+  // their sync, so it must not happen until they have answered the question.
+  const asking = ref(false);
   let token = 0;
 
   const busy = () => ['requesting', 'cancelling', 'deleting'].includes(state.value);
@@ -71,6 +74,7 @@ export function removalControl({ removal, remove, wait = () => pause(1500), onEx
     state.value = 'idle';
     error.value = null;
     note.value = null;
+    asking.value = false;
   }
 
   function adopt(reply) {
@@ -139,9 +143,29 @@ export function removalControl({ removal, remove, wait = () => pause(1500), onEx
   }
 
   return {
-    group, state, error, note,
+    group, state, error, note, asking,
     get busy() { return busy(); },
     reset,
+    /**
+     * Shows the question and nothing else. No request is sent, so the group keeps syncing and
+     * dismissing the question costs the user nothing.
+     */
+    ask(id) {
+      if (busy() || !id) return { outcome: 'ignored' };
+      ++token;
+      group.value = id;
+      state.value = 'idle';
+      error.value = null;
+      note.value = null;
+      asking.value = true;
+      return { outcome: 'asking' };
+    },
+    /** Dismisses the question without having sent anything. */
+    dismiss() {
+      if (!asking.value) return { outcome: 'ignored' };
+      reset();
+      return { outcome: 'dismissed' };
+    },
     /**
      * The surface is going away, so a removal the server still holds is cancelled: the group
      * would otherwise stay frozen for scheduled runs with no control left to finish it. Best
@@ -153,11 +177,15 @@ export function removalControl({ removal, remove, wait = () => pause(1500), onEx
       reset();
       if (held) Promise.resolve().then(() => removal(id, 'cancel')).catch(() => {});
     },
-    /** Step one: ask the server whether this group may be deleted at all. */
+    /**
+     * Step one: the user confirmed the question, so now the group is frozen and the server is
+     * asked whether it may be deleted at all.
+     */
     async begin(id) {
       if (busy()) return { outcome: 'busy' };
       const mine = ++token;
       group.value = id;
+      asking.value = false;
       state.value = 'requesting';
       error.value = null;
       note.value = null;
@@ -175,6 +203,8 @@ export function removalControl({ removal, remove, wait = () => pause(1500), onEx
     },
     /** Gives up on the removal in any state that has not confirmed a delete yet. */
     async cancel() {
+      // Nothing was ever sent while the question was open, so there is nothing to undo.
+      if (asking.value) { reset(); return { outcome: 'dismissed' }; }
       if (state.value === 'idle' || busy()) return { outcome: 'ignored' };
       const id = group.value;
       const mine = ++token;

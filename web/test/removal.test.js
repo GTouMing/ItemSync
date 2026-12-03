@@ -39,6 +39,46 @@ test('the deletion routes map every failure status to an outcome the page acts o
   await deleteGroup(reply(204, ''), 'work2026');
 });
 
+test('asking is a question only: nothing is sent and dismissing freezes nothing', async () => {
+  const calls = [];
+  const control = removalControl({
+    removal: async (group, action) => { calls.push([group, action]); return 'READY'; },
+    remove: async group => { calls.push([group, 'delete']); }
+  });
+  // The question opens without touching the server, so the group keeps syncing.
+  assert.deepEqual(control.ask('work2026'), { outcome: 'asking' });
+  assert.equal(control.asking.value, true);
+  assert.equal(control.state.value, 'idle');
+  assert.deepEqual(calls, []);
+
+  // Answering "cancel" must leave the group untouched.
+  assert.deepEqual(await control.cancel(), { outcome: 'dismissed' });
+  assert.deepEqual(calls, []);
+  assert.equal(control.asking.value, false);
+  assert.equal(control.state.value, 'idle');
+  assert.equal(control.group.value, null);
+
+  // Only a confirmed question freezes the group.
+  control.ask('work2026');
+  assert.deepEqual(await control.begin('work2026'), { outcome: 'ready' });
+  assert.deepEqual(calls, [['work2026', 'request']]);
+  assert.equal(control.asking.value, false);
+});
+
+test('a READY decision can still be cancelled, so the group never stays frozen', async () => {
+  const calls = [];
+  const control = removalControl({
+    removal: async (group, action) => { calls.push([group, action]); return action === 'cancel' ? 'NONE' : 'READY'; },
+    remove: async () => { calls.push(['delete']); }
+  });
+  await control.begin('work2026');
+  assert.equal(control.state.value, 'ready');
+  // Without this the only way out of READY was the server's timeout.
+  assert.deepEqual(await control.cancel(), { outcome: 'cancelled' });
+  assert.equal(control.state.value, 'idle');
+  assert.deepEqual(calls, [['work2026', 'request'], ['work2026', 'cancel']]);
+});
+
 test('READY allows the delete, WAITING polls until READY, and nothing else deletes', async () => {
   const replies = ['WAITING', 'WAITING', 'READY'];
   const calls = [];
