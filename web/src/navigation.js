@@ -1,4 +1,5 @@
-// No cache or persistent storage. Only an already open document can sponsor a navigation.
+// Service Worker：同一标签页内跳转时，从已授权的页面接续会话票据。
+// 不使用缓存，也不做持久存储。只有已经打开的页面才能为一次跳转做担保。
 const arrivals = new Map();
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 
@@ -24,7 +25,7 @@ async function navigate(event) {
         headers: { 'X-ItemSync-Session': donor.token }, signal: AbortSignal.timeout(2000) });
     } catch { break; }
     if (!r.ok) continue;
-    // resultingClientId is assigned by the browser, not supplied by the requesting page.
+    // resultingClientId 由浏览器分配，发起请求的页面无法自行提供。
     arrivals.set(event.resultingClientId, { ticket: await r.text(), until: Date.now() + 10000,
       selections: new Map(donors.filter(Boolean).map(d => [d.tab, d.group])) });
     break;

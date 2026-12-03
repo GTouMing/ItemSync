@@ -1,9 +1,10 @@
+// 手动同步：调用单组或全部同步接口，并把返回的计数如实汇总成文字。
 import { ref } from 'vue';
 
 /**
- * A manual sync answers with one counter object per group that was checked:
- * {pulled, deleted, conflicts, pendingPush}. There is no group ID in the reply, so the counters
- * are only ever reported in total, never attributed to a named group.
+ * 手动同步按每个被检查的组返回一个计数对象：
+ * {pulled, deleted, conflicts, pendingPush}。回复里没有组 ID，
+ * 所以计数只按总量报告，绝不归到某个具名组上。
  */
 const malformed = () => Object.assign(new Error('同步结果格式异常'), { code: 'unavailable' });
 const coded = code => Object.assign(new Error(), { code });
@@ -13,7 +14,7 @@ const isCount = value => Number.isInteger(value) && value >= 0;
 export const syncPath = group => `/groups/${encodeURIComponent(group)}/sync`;
 export const syncAllPath = '/sync/all';
 
-/** Keeps only the four counters, and refuses anything that is not a whole, non-negative count. */
+/** 只保留四个计数，任何不是非负整数的值都拒绝。 */
 export function syncCounters(value) {
   if (!Array.isArray(value)) throw malformed();
   return value.map(entry => {
@@ -30,10 +31,9 @@ export function syncCounters(value) {
 const labels = [['pulled', '拉取'], ['deleted', '删除'], ['conflicts', '冲突'], ['pendingPush', '待推送']];
 
 /**
- * What the counters add up to, in words. The reply is one counter object per run, not per group,
- * so nothing here says how many groups were touched. An empty array means there was nothing to
- * sync; a non-empty one is described only by its counts, which never claim the run succeeded —
- * a conflict count or a pending push is not a success.
+ * 把计数的合计数写成文字。回复是每次运行一个计数对象，不是每组一个，
+ * 所以这里不说涉及多少个组。空数组表示没有可同步的变更；非空只按计数描述，
+ * 永不宣称运行成功——有冲突或有待推送都不等于成功。
  */
 export function syncSummary(list) {
   if (!Array.isArray(list)) throw malformed();
@@ -44,16 +44,16 @@ export function syncSummary(list) {
   return parts.length ? parts.join('、') : '没有拉取、删除、冲突或待推送的变更';
 }
 
-/** POSTs an empty text body, which is what both sync routes expect. Throws coded errors. */
+/** 发送空文本请求体，两个同步接口都要求它。失败时抛出带 code 的错误。 */
 export async function runSync(api, group) {
   const response = await api(group ? syncPath(group) : syncAllPath, '');
   if (response.status === 401) throw coded('locked');
   if (response.status === 404) throw coded('notFound');
-  // A group with a pending removal refuses to run, and so does a body the route will not parse.
+  // 有删除请求在进行的组会拒绝同步；请求体无法解析时也一样。
   if (response.status === 409) throw coded('removing');
   if (response.status === 400 || response.status === 415) throw coded('rejected');
-  // A platform that starts the run and cannot wait for it answers 202 with no counters.
-  // That is an accepted request, not a result: report it as such rather than as zero counts.
+  // 只能启动运行、无法等待结果的平台会返回 202 且不带计数。
+  // 那表示请求已被接受，而不是结果，因此按接受处理，不能当作零计数。
   if (response.status === 202) throw coded('accepted');
   if (!response.ok) throw coded('unavailable');
   let payload;
@@ -69,13 +69,12 @@ const refused = {
   unavailable: '未能确认同步结果，请刷新设备列表确认实际状态。'
 };
 
-/** The wording for a run this platform accepted but cannot report counters for. */
+/** 该平台接受了同步请求但不返回计数时使用的文案。 */
 export const acceptedText = '已请求同步，本平台不返回本次同步的计数。';
 
 /**
- * One manual sync for the whole page: the run being in flight is remembered so a second button
- * cannot start a parallel sync, and the result is kept with the scope it belongs to so a group's
- * counters are never shown on another group.
+ * 整个页面共用一次手动同步：记住正在进行的运行，避免第二个按钮并发同步；
+ * 结果连同它所属的范围一起保存，避免把某组的计数显示在另一组上。
  */
 export function syncControl({ sync, now = Date.now }) {
   const busy = ref(null);
@@ -92,12 +91,12 @@ export function syncControl({ sync, now = Date.now }) {
       result.value = { scope, list, text: syncSummary(list), at: now() };
       return { outcome: 'done', list };
     } catch (cause) {
-      // An accepted run is not a failure and not a result: say the request was taken.
+      // 已接受的运行既不是失败也不是结果，只说请求已经收下。
       if (cause?.code === 'accepted') {
         result.value = { scope, list: [], text: acceptedText, at: now(), accepted: true };
         return { outcome: 'done', accepted: true };
       }
-      // A refusal is reported where its own button is, so it never looks like the other scope's.
+      // 拒绝信息只显示在它自己那个按钮旁，看起来不会像另一范围的错误。
       error.value = { scope, text: refused[cause?.code] ?? refused.unavailable };
       return { outcome: cause?.code === 'locked' ? 'locked' : 'failed' };
     } finally {
@@ -105,7 +104,7 @@ export function syncControl({ sync, now = Date.now }) {
     }
   }
 
-  /** Drops a group's counters when the selection moves on; an all-groups result still stands. */
+  /** 切换组时丢弃该组的计数；全部同步的结果仍然保留。 */
   function clearGroup() {
     if (result.value?.scope === 'group') result.value = null;
     if (error.value?.scope === 'group') error.value = null;

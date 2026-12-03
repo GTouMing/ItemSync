@@ -1,3 +1,4 @@
+// 预览用的固定数据：同步组、设备与冲突，仅供 page preview 演示布局和状态。
 export const sampleGroups = [
   { id: 'work2026', name: '工作资料', enabled: true },
   { id: 'home2026', name: '家庭共享', enabled: true },
@@ -16,7 +17,7 @@ export function sampleDevices(id) {
   }
 }
 
-/** Two open conflicts for the first sample group, so the resolution controls have something to do. */
+/** 第一个示例组的两条未解决冲突，让处理控件有内容可操作。 */
 export function sampleConflicts(id) {
   if (id !== 'work2026') return [];
   return [

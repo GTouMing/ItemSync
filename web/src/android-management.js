@@ -1,3 +1,4 @@
+// Android 原生桥：页面请求经 WebView 消息通道转给原生层，超过时限即判失败。
 const requestTimeout = 12000;
 
 export function androidManagement(target, lifecycle) {

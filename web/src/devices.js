@@ -1,4 +1,5 @@
-/** The trust route takes an 8-character group ID and a longer, URL-unsafe device ID. */
+// 设备列表：按组读取、校验响应格式并按组缓存最近一次成功结果。
+/** 信任接口的路径：组 ID 是 8 位，设备 ID 更长且需要 URL 编码。 */
 export function trustPath(group, deviceId) {
   return `/devices/${encodeURIComponent(group)}/${encodeURIComponent(deviceId)}/trust`;
 }
@@ -7,9 +8,8 @@ const remoteTrust = { TRUSTED: '已信任', UNTRUSTED: '未信任', UNKNOWN: '�
 const malformed = () => Object.assign(new Error('设备列表格式异常'), { code: 'unavailable' });
 
 /**
- * Turns one `/devices/{group}` or trust response into page rows. `local` is the honest
- * "本机信任" reading; `remote` keeps the peer's own answer, and an unrecognised or missing
- * value stays 未知 instead of being guessed.
+ * 把一次 /devices/{group} 或信任写操作的结果转成页面行。`local` 是本机信任的
+ * 如实读数；`remote` 保留对方的回答，无法识别或缺失时一律显示「未知」，不做猜测。
  */
 export function deviceRows(result, group) {
   if (!result || result.group !== group || !Array.isArray(result.devices)) throw malformed();
@@ -18,9 +18,9 @@ export function deviceRows(result, group) {
 }
 
 /**
- * POSTs one device's local trust and returns the refreshed rows the server sent back.
- * Throws a coded error so the caller can tell the outcomes apart: 'locked' (401),
- * 'notFound' (404), 'unavailable' (network, other statuses, unreadable body).
+ * 写入一台设备的本机信任，并返回服务端回传的最新设备行。
+ * 抛出带 code 的错误，便于调用方区分结果：'locked'（401）、
+ * 'notFound'（404）、'unavailable'（网络异常、其他状态码、响应无法解析）。
  */
 export async function writeTrust(api, group, deviceId, trusted) {
   const response = await api(trustPath(group, deviceId), String(trusted));
@@ -41,7 +41,7 @@ export function devicePage(read, now, changed = () => {}, write = null) {
   function publish(next) { state = next; changed(next); }
   return {
     get state() { return state; },
-    /** The device ID of the trust write in flight, or null. Reads must not run during one. */
+    /** 正在写入信任的设备 ID，没有则为 null。写入期间不读取设备列表。 */
     get writing() { return pending; },
     conceal() {
       ++revision;
@@ -75,11 +75,11 @@ export function devicePage(read, now, changed = () => {}, write = null) {
       }
     },
     /**
-     * Writes one device's local trust and, on success, replaces the rows of the selected group
-     * with the list the server returned (so the peer's trust refreshes too). Outcomes:
-     * 'saved' | 'failed' | 'locked' | 'notFound' | 'deleted' | 'busy' | 'discarded' | 'ignored'.
-     * Nothing is published unless the rows really came back from the server, so a refused write
-     * keeps the last successful result and lets the caller put its control back.
+     * 写入一台设备的本机信任，成功后用服务端回传的列表替换当前组的行
+     * （同时也刷新了对方的信任状态）。可能的 outcome：
+     * 'saved' | 'failed' | 'locked' | 'notFound' | 'deleted' | 'busy' | 'discarded' | 'ignored'。
+     * 只有真的取回服务端数据才发布新状态，所以被拒绝的写入会保留上一次成功结果，
+     * 让调用方把控件恢复原状。
      */
     async setTrust(deviceId, trusted) {
       const group = state.group;
@@ -103,8 +103,8 @@ export function devicePage(read, now, changed = () => {}, write = null) {
           publish({ ...empty, group, phase: 'deleted' });
           return { outcome: 'deleted' };
         }
-        // The write cancelled a read that was already running, so that read never lands:
-        // say so instead of leaving the list on "正在读取设备列表…".
+        // 写入取消了正在进行的一次读取，那次读取不会再落地：
+        // 如实说明，而不是把列表一直停在「正在读取设备列表…」。
         if (restore.phase === 'loading')
           publish({ ...restore, phase: restore.updated === null ? 'failed' : 'stale' });
         if (error?.code === 'notFound') return { outcome: 'notFound' };

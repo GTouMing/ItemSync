@@ -1,6 +1,7 @@
+// 删除同步组：先弹确认，确认后才冻结该组，再等本机服务允许删除时才真正删除。
 import { ref } from 'vue';
 
-/** Deleting a group is gated on the removal state, then on a plain delete POST. */
+/** 删除同步组要先经过移除状态，再发一次普通删除请求。 */
 export const removalPath = group => `/groups/${encodeURIComponent(group)}/removal`;
 export const deletePath = group => `/groups/${encodeURIComponent(group)}/delete`;
 
@@ -9,8 +10,8 @@ const coded = code => Object.assign(new Error(), { code });
 const malformed = () => Object.assign(new Error('删除状态格式异常'), { code: 'unavailable' });
 
 /**
- * POSTs "request" or "cancel" and returns the state the server reports. A reply that is not one
- * of the four documented states is treated as unreadable rather than guessed at.
+ * 发送 request 或 cancel，返回服务端给出的状态。
+ * 四种已知状态以外的回复一律视为无法读取，不做猜测。
  */
 export async function writeRemoval(api, group, action) {
   const response = await api(removalPath(group), action);
@@ -25,8 +26,8 @@ export async function writeRemoval(api, group, action) {
 }
 
 /**
- * POSTs the delete itself. Only 204 means the group is gone; a 409 is the race the caller
- * retries, and every other answer stays "unconfirmed" instead of claiming success.
+ * 发送删除请求本身。只有 204 表示组已删除；409 是并发冲突，由调用方重试；
+ * 其余回复都保持「未确认」，不谎称成功。
  */
 export async function deleteGroup(api, group) {
   const response = await api(deletePath(group), '');
@@ -47,22 +48,21 @@ const refused = {
 };
 
 /**
- * The whole two-step deletion, kept in one place so the surface only renders states:
+ * 完整的两步删除集中在这里，界面只负责渲染状态：
  * 'idle' | 'requesting' | 'waiting' | 'ready' | 'failed' | 'lapsed' | 'refused' |
- * 'cancelling' | 'deleting' | 'deleted'.
+ * 'cancelling' | 'deleting' | 'deleted'。
  *
- * READY from a "request" is the only way to reach the confirmation; WAITING keeps re-requesting
- * (the route is idempotent) until the server says READY; SYNC_FAILED never allows a delete. A 409
- * from the delete POST means a run began in between, so the state is re-read once and the POST is
- * repeated once before the outcome is reported.
+ * 只有 request 拿到 READY 才允许确认删除；WAITING 会反复请求（该接口幂等）直到
+ * 服务端返回 READY；SYNC_FAILED 永不允许删除。删除请求返回 409 说明期间又开始了
+ * 一次同步，于是重读一次状态、再重发一次请求，然后才报告结果。
  */
 export function removalControl({ removal, remove, wait = () => pause(1500), onExpired = () => {} }) {
   const group = ref(null);
   const state = ref('idle');
   const error = ref(null);
   const note = ref(null);
-  // The question asked before anything is sent. Freezing the group is what costs the user
-  // their sync, so it must not happen until they have answered the question.
+  // 发送任何请求之前先弹的确认。冻结该组会让用户失去同步，
+  // 所以必须等他回答之后才发生。
   const asking = ref(false);
   let token = 0;
 
@@ -83,7 +83,7 @@ export function removalControl({ removal, remove, wait = () => pause(1500), onEx
     else if (reply === 'WAITING') state.value = 'waiting';
     else if (reply === 'SYNC_FAILED') state.value = 'failed';
     else {
-      // NONE in answer to a request means the server is not holding this removal at all.
+      // 请求得到 NONE，说明服务端根本没有保留这次删除请求。
       state.value = 'lapsed';
       error.value = '本机服务没有保留这次删除请求，未删除该组。请稍后重试。';
     }
@@ -107,7 +107,7 @@ export function removalControl({ removal, remove, wait = () => pause(1500), onEx
       } catch (cause) {
         if (mine !== token) return;
         if (cause?.code === 'locked') { onExpired(); return; }
-        // The route is idempotent, so the honest move is to say so and keep asking.
+        // 该接口幂等，所以诚实的做法是如实告知，并继续重试。
         note.value = '暂时无法确认删除状态，正在重试。';
         continue;
       }
@@ -147,8 +147,7 @@ export function removalControl({ removal, remove, wait = () => pause(1500), onEx
     get busy() { return busy(); },
     reset,
     /**
-     * Shows the question and nothing else. No request is sent, so the group keeps syncing and
-     * dismissing the question costs the user nothing.
+     * 只弹确认，不发任何请求。组照常同步，关掉确认也不会有任何代价。
      */
     ask(id) {
       if (busy() || !id) return { outcome: 'ignored' };
@@ -160,16 +159,16 @@ export function removalControl({ removal, remove, wait = () => pause(1500), onEx
       asking.value = true;
       return { outcome: 'asking' };
     },
-    /** Dismisses the question without having sent anything. */
+    /** 关闭确认，不发任何请求。 */
     dismiss() {
       if (!asking.value) return { outcome: 'ignored' };
       reset();
       return { outcome: 'dismissed' };
     },
     /**
-     * The surface is going away, so a removal the server still holds is cancelled: the group
-     * would otherwise stay frozen for scheduled runs with no control left to finish it. Best
-     * effort only — a cancel that never arrives is the server's timeout, not a page claim.
+     * 界面即将离开，若服务端仍保留着删除请求就取消它：
+     * 否则该组会被冻结，定时同步无人能收尾。仅尽力而为——
+     * 取消没送达就交给服务端超时处理，页面不谎称已取消。
      */
     abandon() {
       const id = group.value;
@@ -178,8 +177,7 @@ export function removalControl({ removal, remove, wait = () => pause(1500), onEx
       if (held) Promise.resolve().then(() => removal(id, 'cancel')).catch(() => {});
     },
     /**
-     * Step one: the user confirmed the question, so now the group is frozen and the server is
-     * asked whether it may be deleted at all.
+     * 第一步：用户已确认，此时才冻结该组，并向服务端询问能否删除。
      */
     async begin(id) {
       if (busy()) return { outcome: 'busy' };
@@ -201,9 +199,9 @@ export function removalControl({ removal, remove, wait = () => pause(1500), onEx
       if (reply === 'WAITING') { poll(mine); return { outcome: 'waiting' }; }
       return { outcome: state.value };
     },
-    /** Gives up on the removal in any state that has not confirmed a delete yet. */
+    /** 在尚未确认删除的任何状态下放弃这次删除。 */
     async cancel() {
-      // Nothing was ever sent while the question was open, so there is nothing to undo.
+      // 确认还开着的时候什么都没发出去，所以没有需要撤销的东西。
       if (asking.value) { reset(); return { outcome: 'dismissed' }; }
       if (state.value === 'idle' || busy()) return { outcome: 'ignored' };
       const id = group.value;
@@ -220,12 +218,12 @@ export function removalControl({ removal, remove, wait = () => pause(1500), onEx
       }
       if (mine !== token) return { outcome: 'discarded' };
       if (reply === 'NONE') { reset(); return { outcome: 'cancelled' }; }
-      // The server is still holding the removal, so the panel must not pretend it was cancelled.
+      // 服务端仍保留着删除请求，面板不能假装已经取消。
       adopt(reply);
       note.value = '本机服务未取消这次删除请求。';
       return { outcome: 'pending' };
     },
-    /** Step two: only a confirmed READY may delete, and a 409 gets one more look and one retry. */
+    /** 第二步：只有确认 READY 才能删除；遇到 409 会重读一次并重试一次。 */
     async confirm() {
       if (state.value !== 'ready') return { outcome: 'ignored' };
       const id = group.value;

@@ -1,3 +1,4 @@
+// 实时管理页入口：按所选同步组装载设备、冲突、同步与删除状态。
 import { createApp, ref, shallowRef, computed, nextTick, onMounted, onUnmounted } from 'vue';
 import { Layers, Folder, Monitor, Smartphone, Laptop, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil, Play, Trash2 } from '@lucide/vue';
 import { render } from './page.html';
@@ -198,7 +199,7 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
     }
   }, Date.now, value => {
     pageState.value = value;
-    // A fresh list answers whatever the last refusal was about, so it is no longer shown.
+    // 拿到新列表就说明上一次拒绝的原因已经过去，不再显示。
     if (value.phase === 'ready') trust.clear();
     if (value.phase === 'deleted') {
       groups.value = groups.value.filter(g => g.id !== value.group);
@@ -208,10 +209,10 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
     const version = epoch;
     let rows;
     try {
-      // A string body is posted as text/plain;charset=UTF-8, which the route requires.
+      // 字符串请求体会以 text/plain;charset=UTF-8 发送，该接口要求如此。
       rows = await writeTrust(api, group, deviceId, trusted);
     } catch (cause) {
-      // A write that lands after the page moved on must not touch the new group's rows.
+      // 页面已切走后返回的写入，不能再去改动新选中组的行。
       if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
       if (cause.code === 'locked') { hide('locked'); throw cause; }
       throw cause;
@@ -229,16 +230,15 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
     } catch (cause) {
       if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
       if (cause.code === 'locked') { hide('locked'); throw Object.assign(new Error(), { code: 'unavailable' }); }
-      // The conflict panel is one optional section. A missing route, an older bridge that
-      // does not serve it, or its own 404 must not be read as "the group is gone": the
-      // device list is what decides that, and clearing the group here would hide a group
-      // that still exists. Report the panel as unavailable instead.
+      // 冲突面板只是可选的一节。缺路由、旧版本原生桥不支持、或它自己返回 404，
+      // 都不能解读为「组已删除」：那由设备列表决定，在这里清空会把仍然存在的组藏起来。
+      // 因此只报告该面板不可用。
       if (cause.code === 'notFound') throw Object.assign(new Error(), { code: 'unavailable' });
       throw cause;
     }
   }, Date.now, value => {
     conflictState.value = value;
-    // A fresh conflict list answers whatever the last refusal was about.
+    // 拿到新的冲突列表，说明上一次拒绝的原因已经过去。
     if (value.phase === 'ready') conflictHit.clear();
   }, async (group, conflictId, choice) => {
     const version = epoch;
@@ -260,7 +260,7 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
     const version = epoch;
     let list;
     try {
-      // An empty text body is what both sync routes take.
+      // 两个同步接口都只接受空的文本请求体。
       list = await runSync(api, group);
     } catch (cause) {
       if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
@@ -276,14 +276,14 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
     remove: group => deleteGroup(api, group),
     onExpired: () => hide('locked')
   });
-  // Both bridges serve sync, removal and rules now. Only conflicts and history are desktop
-  // only, because the Android service runs neither a conflict resolver nor a version history.
+  // 两个原生桥现在都支持同步、删除与规则。只有冲突和历史是桌面端独有，
+  // 因为 Android 服务既没有冲突解析，也没有版本历史。
   const serverTools = true;
   const conflictSupported = !android;
 
   /**
-   * Asks the question only. Nothing is sent and the group keeps syncing, so a user who changes
-   * their mind costs nothing and never leaves the group frozen.
+   * 只弹确认，不发任何请求。组照常同步，用户改变主意也没有任何代价，
+   * 不会把组留在冻结状态。
    */
   function askRemoval() {
     if (!serverTools || !previous) return;
@@ -293,7 +293,7 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
     if (!serverTools || !previous) return;
     const group = previous;
     const { outcome } = await sync.run('group', group);
-    // A run rewrites the conflicts of the group it synced, so that list is re-read.
+    // 一次同步会重写该组的冲突，所以那份列表要重新读取。
     if (outcome === 'done' && previous === group && conflictSupported) conflicts.select(group);
   }
   async function requestSyncAll() {
@@ -311,7 +311,7 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
   }
   async function confirmDelete() {
     if (!serverTools) return;
-    // The question was answered: now the group is frozen and the server is asked.
+    // 用户已回答确认：此时才冻结该组，并向服务端发出请求。
     if (removal.asking.value) return removal.begin(removal.group.value);
     const group = removal.group.value;
     const { outcome } = await removal.confirm();
@@ -322,7 +322,7 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
     if (!serverTools) return;
     return conflictHit.resolve(row, choice);
   }
-  /** The group is really gone: drop it from the list instead of waiting for the next read. */
+  /** 该组确实已删除：直接从列表移除，不必等下一次读取。 */
   function forgetGroup(group) {
     groups.value = groups.value.filter(g => g.id !== group);
     if (previous === group) { previous = null; page.clear(); }
@@ -335,7 +335,7 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
     ++epoch; groups.value = []; scenario.value = reason; password.value = ''; busy.value = false;
     settingsOpen.value = false; autostart.value = null; autostartBusy.value = false; autostartError.value = '';
     trust.clear(); conflictHit.clear(); sync.clear();
-    // A removal the page walks away from keeps the group frozen, so it is cancelled first.
+    // 页面离开时若仍有删除请求，会把组留在冻结状态，所以先取消它。
     removal.abandon();
     if (reason === 'locked') { begin(''); token = ''; previous = null; groupListScroll = 0; deleted.value = false; page.clear(); conflicts.clear(); }
     else { if (form.value === 'rename') begin(''); page.conceal(); conflicts.conceal(); }
@@ -388,8 +388,8 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
   }
   function refresh() {
     if (form.value || scenario.value !== 'normal' || !previous || page.state.phase === 'loading' || page.writing !== null) return;
-    // The conflict list belongs to the same surface, so it is re-read with the device list —
-    // unless a resolution is in flight, which would be thrown away by a new read.
+    // 冲突列表属于同一片界面，所以跟设备列表一起重读——
+    // 除非正有一条处理在进行，否则新的读取会把它的结果丢掉。
     if (conflicts.resolving === null) conflicts.select(previous);
     return page.select(previous);
   }

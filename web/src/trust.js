@@ -1,3 +1,4 @@
+// 设备列表的本机信任开关：同一时刻只允许一次写入，失败则回到保存前的显示。
 import { ref } from 'vue';
 
 const rejected = name => `未能保存「${name}」的本机信任状态，已恢复到保存前的显示。请刷新设备列表确认实际结果。`;
@@ -5,10 +6,10 @@ const unknown = name => `未找到「${name}」或它所在的同步组（可能
 const busyElsewhere = name => `另一台设备的本机信任状态正在保存，请等它完成后再改「${name}」。`;
 
 /**
- * One trust control for the whole device list. Only one write may be in flight at a time, so a
- * second toggle can never race the first one: the row being saved has its switch disabled, and a
- * toggle attempted elsewhere is refused in words instead of being queued. `error` keeps the last
- * refusal so the template can announce it with role="alert".
+ * 整个设备列表共用一个信任控件。同一时刻只允许一次写入，
+ * 第二次切换不可能与第一次竞争：正在保存的行其开关被禁用，
+ * 点击别处会得到文字说明而不是排队。`error` 保留最后一次拒绝原因，
+ * 供模板用 role="alert" 播报。
  */
 export function trustControl(page) {
   const busy = ref(null);
@@ -28,12 +29,12 @@ export function trustControl(page) {
     }
     busy.value = null;
     if (outcome === 'saved') {
-      // Show what the server returned, even if it differs from what was asked for.
+      // 显示服务端返回的结果，即使与用户所点的不同。
       const saved = page.state.rows.find(item => item.id === row.id);
       input.checked = saved ? saved.local : row.local;
       return;
     }
-    // Every other outcome left the rows untouched, so the control goes back to the old value.
+    // 其他所有结果都没有改动设备行，所以控件恢复为原来的值。
     input.checked = row.local;
     if (outcome === 'notFound') error.value = { id: row.id, text: unknown(row.name) };
     else if (outcome === 'failed' || outcome === 'ignored') error.value = { id: row.id, text: rejected(row.name) };
@@ -43,8 +44,8 @@ export function trustControl(page) {
 }
 
 /**
- * What the two trust directions add up to, in words. Never claims more than the two readings
- * support: an unreadable peer stays unknown instead of becoming "not trusted".
+ * 用文字概括两个信任方向合起来的结果。绝不超出这两个读数所能支持的范围：
+ * 读不到的对方保持「未知」，不会变成「未信任」。
  */
 export function trustSummary(row, groupEnabled = true) {
   const peer = groupEnabled ? row.remote : '未知';

@@ -1,3 +1,4 @@
+// 固定数据预览页入口：用内存数据驱动同一套页面组件，不连接本机服务。
 import { createApp, ref, shallowRef, computed, onMounted, onUnmounted } from 'vue';
 import { Layers, Folder, Monitor, Smartphone, Laptop, RefreshCw, ArrowLeft, Plus, LogIn, Network, ShieldCheck, Play, Trash2 } from '@lucide/vue';
 import { render } from './page.html';
@@ -19,7 +20,7 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, R
   const savedGroup = ref(null);
   const pageState = shallowRef();
   const conflictState = shallowRef();
-  // The preview keeps every change in memory only: nothing leaves the page.
+  // 预览页的所有改动只留在内存里，不会有任何数据离开页面。
   const localTrust = new Map();
   const openConflicts = new Map(sampleGroups.map(g => [g.id, sampleConflicts(g.id)]));
   const removalStates = new Map();
@@ -40,9 +41,9 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, R
     });
   conflictState.value = conflicts.state;
   const conflictHit = conflictControl(conflicts);
-  // A manual sync in the preview reports a fixed, plausible counter list; it never claims a run.
+  // 预览里的手动同步返回一份固定的合理计数；它从不宣称真的运行过。
   const sync = syncControl({ sync: async group => group ? [{ pulled: 1, deleted: 0, conflicts: 1, pendingPush: 0 }] : [] });
-  // The preview cannot freeze a real run, so the removal state is simulated per group.
+  // 预览无法真的冻结运行，所以删除状态按组模拟。
   const removal = removalControl({
     removal: async (id, action) => {
       if (action === 'cancel') { removalStates.delete(id); return 'NONE'; }
@@ -121,9 +122,9 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, R
   });
   return { live: false, groups, scenario, group, pageState, blocked, form, name, groupId, error, select, refresh, changeScenario, enter, begin, add,
     trustBusy: trust.busy, trustError: trust.error, toggleTrust: trust.toggle, trustSummary,
-    // The preview has no server, so every platform reports a writable trust switch.
+    // 预览没有服务端，所以任何平台都报告可写的信任开关。
     conflictSupported: true,
-    // The preview simulates these routes in memory, so the surfaces are all present.
+    // 预览在内存里模拟这些接口，因此这些面板都显示。
     serverTools: true,
     syncBusy: sync.busy, requestSync, requestSyncAll,
     groupSync: computed(() => sync.result.value?.scope === 'group' ? sync.result.value : null),
