@@ -20,6 +20,7 @@ import github.gtouming.itemsync.sync.trigger.TriggerConfigCodec;
 import github.gtouming.itemsync.platform.desktop.DesktopConfig;
 import github.gtouming.itemsync.platform.desktop.DesktopSecurity;
 import github.gtouming.itemsync.platform.desktop.DesktopGroup;
+import java.awt.Desktop;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -148,6 +149,21 @@ final class ManagementHttp implements AutoCloseable {
                 syncAll(ex, token); return;
             } else if (path.equals("/groups")) {
                 result = service.groups().stream().map(g -> Map.of("id", g.id().value(), "name", g.name(), "enabled", g.enabled())).toList();
+            } else if (path.equals("/data-dir")) {
+                result = Map.of("path", service.configuration().dataDir().toString());
+            } else if (path.equals("/data-dir/open")) {
+                // The page cannot open a folder itself; this is the host doing it, on an
+                // origin-checked, session-gated request from a page served by this process.
+                if (!Desktop.isDesktopSupported()
+                        || !Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
+                    status(ex, 501); return;
+                }
+                try {
+                    Desktop.getDesktop().open(service.configuration().dataDir().toFile());
+                } catch (IOException | UnsupportedOperationException failure) {
+                    status(ex, 500); return;
+                }
+                status(ex, 204); return;
             } else if (path.equals("/status")) {
                 result = describeStatus(service.status(), !service.groupRuntimes().isEmpty());
             } else if (path.matches("/status/[a-z0-9]{8}")) {

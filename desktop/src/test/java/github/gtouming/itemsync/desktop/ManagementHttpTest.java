@@ -326,6 +326,26 @@ class ManagementHttpTest {
         } finally { java.util.Arrays.fill(key, '\0'); }
     }
 
+    @Test void dataDirectoryRouteNamesTheDirectoryAndGuardsTheOpenAction() throws Exception {
+        Path data = temp.resolve("data");
+        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(data), service)) {
+            assertEquals(401, post(http, "/data-dir", "", null).statusCode());
+            var setup = post(http, "/setup", UUID.randomUUID().toString(), null);
+            assertEquals(200, setup.statusCode());
+            String session = setup.body();
+
+            var read = post(http, "/data-dir", "", session);
+            assertEquals(200, read.statusCode());
+            assertEquals(data.toAbsolutePath().toString(),
+                    JsonParser.parseString(read.body()).getAsJsonObject().get("path").getAsString());
+
+            // Opening is session gated; without a session it must not launch anything.
+            assertEquals(401, post(http, "/data-dir/open", "", null).statusCode());
+        }
+    }
+
     @Test void changingAGroupRootReusesThePickerAndRequiresAFreshChoice() throws Exception {
         Path data = temp.resolve("data");
         var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
