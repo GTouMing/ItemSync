@@ -112,6 +112,28 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     private volatile LogicalClock clock = LogicalClock.ZERO;
     private volatile IOException lastError;
 
+    public enum RemovalState { NONE, WAITING, READY, SYNC_FAILED }
+
+    private volatile RemovalState removal = RemovalState.NONE;
+    private boolean running;
+    private boolean runFailed;
+    private volatile boolean closed;
+
+    /** Freezes new runs immediately; an already admitted run keeps its nested work. */
+    public synchronized RemovalState requestRemoval() {
+        if (closed) throw new IllegalStateException("the sync group is closed");
+        if (removal == RemovalState.NONE) removal = running ? RemovalState.WAITING : RemovalState.READY;
+        return removal;
+    }
+
+    public synchronized void cancelRemoval() {
+        removal = RemovalState.NONE;
+    }
+
+    public RemovalState removalState() {
+        return removal;
+    }
+
     public GroupRuntime(GroupId groupId, String displayName, Path root, DeviceContext device)
             throws IOException {
         this.groupId = Objects.requireNonNull(groupId, "groupId");
@@ -220,21 +242,18 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     }
 
     public void notifyPeers() throws IOException {
-        syncLock.lock();
-        try {
+        runSerialized(() -> {
             reconcileLocal();
             long localSequence = store.items().currentSequence(groupId);
             for (PeerLink link : Compat.copyList(peers.values())) {
                 notifyIfNeeded(link, localSequence);
             }
-        } finally {
-            syncLock.unlock();
-        }
+            return Compat.list();
+        });
     }
 
     public List<SyncRunResult> syncNow() throws IOException {
-        syncLock.lock();
-        try {
+        return runSerialized(() -> {
             reconcileLocal();
             long localSequence = store.items().currentSequence(groupId);
             Map<PeerLink, SyncRunResult> results = new LinkedHashMap<>();
@@ -246,18 +265,42 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
                 notifyIfNeeded(link, localSequence);
             }
             return Compat.copyList(results.values());
+        });
+    }
+
+    public List<SyncRunResult> runSerialized(TriggerEngine.SyncRunner work) throws IOException {
+        boolean nested = syncLock.isHeldByCurrentThread() && running;
+        if (!nested) requireAcceptingRuns();
+        syncLock.lock();
+        boolean admitted = false;
+        try {
+            if (!nested) {
+                synchronized (this) {
+                    requireAcceptingRuns();
+                    running = true;
+                    admitted = true;
+                    runFailed = false;
+                }
+            }
+            return work.run();
+        } catch (IOException | RuntimeException failure) {
+            if (nested || admitted) runFailed = true;
+            throw failure;
         } finally {
+            if (admitted) {
+                synchronized (this) {
+                    if (removal == RemovalState.WAITING) {
+                        removal = runFailed ? RemovalState.SYNC_FAILED : RemovalState.READY;
+                    }
+                    running = false;
+                }
+            }
             syncLock.unlock();
         }
     }
 
-    public List<SyncRunResult> runSerialized(TriggerEngine.SyncRunner work) throws IOException {
-        syncLock.lock();
-        try {
-            return work.run();
-        } finally {
-            syncLock.unlock();
-        }
+    private void requireAcceptingRuns() throws IOException {
+        if (closed || removal != RemovalState.NONE) throw new IOException("sync group is not accepting runs");
     }
 
     public <T> T readSerialized(java.util.function.Supplier<T> work) {
@@ -308,6 +351,10 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
 
     @Override
     public void close() {
+        synchronized (this) {
+            closed = true;
+            removal = RemovalState.NONE;
+        }
         for (PeerLink link : Compat.copyList(peers.values())) {
             link.remote.close();
         }
@@ -329,7 +376,7 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
             return;
         }
         PeerLink link = peersByFingerprint.get(connection.peerFingerprint());
-        boolean accepted = link != null && notify.groupId().equals(groupId);
+        boolean accepted = !closed && removal == RemovalState.NONE && link != null && notify.groupId().equals(groupId);
         sendAck(connection, notify.runId(), accepted, accepted ? 0 : -1);
         if (!accepted) {
             return;
@@ -338,17 +385,17 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     }
 
     private void pullAfterNotify(PeerLink link) {
-        syncLock.lock();
         try {
-            reconcileLocal();
-            long localSequence = store.items().currentSequence(groupId);
-            engine.pullOnce(link.remote);
-            reconcileLocal();
-            notifyIfNeeded(link, localSequence);
+            runSerialized(() -> {
+                reconcileLocal();
+                long localSequence = store.items().currentSequence(groupId);
+                engine.pullOnce(link.remote);
+                reconcileLocal();
+                notifyIfNeeded(link, localSequence);
+                return Compat.list();
+            });
         } catch (IOException e) {
-            lastError = e;
-        } finally {
-            syncLock.unlock();
+            if (!closed && removal == RemovalState.NONE) lastError = e;
         }
     }
 
@@ -400,6 +447,7 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
                     VersionVector.empty()))));
             return true;
         } catch (IOException e) {
+            runFailed = true;
             lastError = e;
             return false;
         }
