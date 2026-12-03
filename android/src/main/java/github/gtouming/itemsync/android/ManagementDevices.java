@@ -22,8 +22,12 @@ final class ManagementDevices {
     }
 
     List<ManagementSession.DeviceRow> read(AndroidGroup group) {
+        // A stopped or still-starting service has no live peers, but the known devices are
+        // still on disk. Returning null here made the page report "device list failed" for a
+        // group that simply was not being served; the desktop side reads the same data and
+        // shows those devices as offline, so this does too.
         List<PeerView> views = group.enabled() ? SyncForegroundService.managementPeers(group.id()) : List.of();
-        if (views == null) return null;
+        if (views == null) views = List.of();
         String database = SyncForegroundService.METADATA_DATABASE;
         var known = new HashMap<DeviceId, GroupDevice>();
         if (context.getDatabasePath(database).isFile()) {
