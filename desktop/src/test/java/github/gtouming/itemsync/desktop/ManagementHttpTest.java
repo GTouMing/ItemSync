@@ -24,6 +24,17 @@ class ManagementHttpTest {
     @TempDir Path temp;
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
+    /**
+     * A port that was free a moment ago. Tests must not share one fixed port: they run in the
+     * same JVM, so a service from an earlier test can still hold it and every later group
+     * fails to bind.
+     */
+    private static int freePort() throws Exception {
+        try (var socket = new java.net.ServerSocket(0)) {
+            return socket.getLocalPort();
+        }
+    }
+
     private HttpResponse<String> post(ManagementHttp http, String path, String body, String session) throws Exception {
         var request = HttpRequest.newBuilder(http.origin().resolve(path)).timeout(Duration.ofSeconds(10))
                 .header("Origin", http.origin().toString()).header("Content-Type", "text/plain;charset=UTF-8")
@@ -34,7 +45,7 @@ class ManagementHttpTest {
 
     @Test void authorizesGroupScopedReadsAndRevokesSessions() throws Exception {
         var config = DesktopConfig.create(temp.resolve("data"), List.of(new DesktopGroup(GroupId.parse("test0001"),
-                "Archive", temp.resolve("root"), false)), 47800, "", Duration.ofSeconds(30));
+                "Archive", temp.resolve("root"), false)), freePort(), "", Duration.ofSeconds(30));
         var security = new DesktopSecurity(config.dataDir());
         String password = UUID.randomUUID().toString();
         try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
@@ -64,7 +75,7 @@ class ManagementHttpTest {
     @Test void renamesOnlyTheAuthorizedLocalGroupAndPersistsTheName() throws Exception {
         var original = new DesktopGroup(GroupId.parse("test0001"), "Archive", temp.resolve("archive"), false);
         var other = new DesktopGroup(GroupId.parse("test0002"), "Work", temp.resolve("work"), false);
-        var config = DesktopConfig.create(temp.resolve("data"), List.of(original, other), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(original, other), freePort(), "", Duration.ofSeconds(30));
         try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
              var http = new ManagementHttp(new DesktopSecurity(config.dataDir()), service)) {
             String rename = "/groups/test0001/rename";
@@ -92,7 +103,7 @@ class ManagementHttpTest {
     }
 
     @Test void navigationTicketCanOnlyAdmitOneIndependentPage() throws Exception {
-        var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(), freePort(), "", Duration.ofSeconds(30));
         try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
              var http = new ManagementHttp(new DesktopSecurity(config.dataDir()), service)) {
             var first = post(http, "/setup", UUID.randomUUID().toString(), null).body();
@@ -112,7 +123,7 @@ class ManagementHttpTest {
     }
 
     @Test void onlyAnAuthorizedPageCanRemoveAnExistingEntryWithoutALaunchCommand() throws Exception {
-        var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(), freePort(), "", Duration.ofSeconds(30));
         var entry = new StartupEntry(true);
         var autostart = new ManagementAutostart(() -> null, entry);
         try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
@@ -140,7 +151,7 @@ class ManagementHttpTest {
     }
 
     @Test void writesTheLocalLaunchCommandAndAllowsReadingAfterAFailedRemoval() throws Exception {
-        var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(), freePort(), "", Duration.ofSeconds(30));
         var entry = new StartupEntry(false);
         String localCommand = "ItemSync.exe --background";
         var autostart = new ManagementAutostart(() -> localCommand, entry);
@@ -174,7 +185,7 @@ class ManagementHttpTest {
     }
 
     @Test void desktopReactivationDoesNotRestorePagesOrPendingTickets() throws Exception {
-        var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(), freePort(), "", Duration.ofSeconds(30));
         String password = UUID.randomUUID().toString();
         try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
              var http = new ManagementHttp(new DesktopSecurity(config.dataDir()), service)) {
@@ -328,7 +339,7 @@ class ManagementHttpTest {
 
     @Test void dataDirectoryRouteNamesTheDirectoryAndGuardsTheOpenAction() throws Exception {
         Path data = temp.resolve("data");
-        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(data, List.of(), freePort(), "", Duration.ofSeconds(30));
         try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
              var http = new ManagementHttp(new DesktopSecurity(data), service)) {
             assertEquals(401, post(http, "/data-dir", "", null).statusCode());
@@ -348,7 +359,7 @@ class ManagementHttpTest {
 
     @Test void changingAGroupRootReusesThePickerAndRequiresAFreshChoice() throws Exception {
         Path data = temp.resolve("data");
-        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(data, List.of(), freePort(), "", Duration.ofSeconds(30));
         var archiveRoot = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
         var movedRoot = java.nio.file.Files.createDirectory(temp.resolve("moved")).toRealPath();
         var choice = new java.util.concurrent.atomic.AtomicReference<>(archiveRoot);
@@ -386,7 +397,7 @@ class ManagementHttpTest {
 
     @Test void statusAndEnabledRoutesReportTheGroupWithoutClaimingALiveChange() throws Exception {
         Path data = temp.resolve("data");
-        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(data, List.of(), freePort(), "", Duration.ofSeconds(30));
         var root = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
         var choice = new java.util.concurrent.atomic.AtomicReference<>(root);
         try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
@@ -448,7 +459,7 @@ class ManagementHttpTest {
 
     @Test void historyAndRuleRoutesServeOnlyTheNamedGroup() throws Exception {
         Path data = temp.resolve("data");
-        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(data, List.of(), freePort(), "", Duration.ofSeconds(30));
         var root = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
         var choice = new java.util.concurrent.atomic.AtomicReference<>(root);
         try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
@@ -513,7 +524,7 @@ class ManagementHttpTest {
 
     @Test void conflictRoutesListAndResolveOnlyTheNamedGroup() throws Exception {
         Path data = temp.resolve("data");
-        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(data, List.of(), freePort(), "", Duration.ofSeconds(30));
         var root = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
         var choice = new java.util.concurrent.atomic.AtomicReference<>(root);
         try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
@@ -549,7 +560,7 @@ class ManagementHttpTest {
 
     @Test void manualSyncRoutesRunOneOrEveryGroup() throws Exception {
         Path data = temp.resolve("data");
-        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(data, List.of(), freePort(), "", Duration.ofSeconds(30));
         var archiveRoot = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
         var workRoot = java.nio.file.Files.createDirectory(temp.resolve("work")).toRealPath();
         var choice = new java.util.concurrent.atomic.AtomicReference<>(archiveRoot);
@@ -595,7 +606,7 @@ class ManagementHttpTest {
 
     @Test void deletingOneGroupLeavesTheOthersAndClearsOnlyItsOwnMetadata() throws Exception {
         Path data = temp.resolve("data");
-        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(data, List.of(), freePort(), "", Duration.ofSeconds(30));
         var archiveRoot = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
         var workRoot = java.nio.file.Files.createDirectory(temp.resolve("work")).toRealPath();
         var choice = new java.util.concurrent.atomic.AtomicReference<>(archiveRoot);
@@ -669,7 +680,7 @@ class ManagementHttpTest {
 
     @Test void trustRouteTogglesOnlyTheNamedDeviceAndRefusesAnUnknownOne() throws Exception {
         Path data = temp.resolve("data");
-        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(data, List.of(), freePort(), "", Duration.ofSeconds(30));
         var root = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
         var choice = new java.util.concurrent.atomic.AtomicReference<>(root);
         String fingerprintA = "%064x".formatted(0xabcL);
@@ -721,7 +732,7 @@ class ManagementHttpTest {
     }
 
     @Test void setupStorageFailureReturnsAnHttpErrorWithoutIssuingASession() throws Exception {
-        var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(), freePort(), "", Duration.ofSeconds(30));
         // A regular file cannot contain the password store, independent of the test user's privileges.
         var security = new DesktopSecurity(java.nio.file.Files.createFile(temp.resolve("not-a-directory")));
         try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
