@@ -1,5 +1,5 @@
 import { createApp, ref, shallowRef, computed, nextTick, onMounted, onUnmounted } from 'vue';
-import { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil, Play, Trash2 } from '@lucide/vue';
+import { Layers, Folder, Monitor, Smartphone, Laptop, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil, Play, Trash2 } from '@lucide/vue';
 import { render } from './page.html';
 import { devicePage, deviceRows, writeTrust } from './devices.js';
 import { trustControl, trustSummary } from './trust.js';
@@ -9,7 +9,7 @@ import { writeRemoval, deleteGroup, removalControl } from './removal.js';
 import { androidManagement } from './android-management.js';
 import './style.css';
 
-createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil, Play, Trash2 }, setup() {
+createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil, Play, Trash2 }, setup() {
   const android = document.documentElement.dataset.platform === 'android';
   const androidPort = android ? androidManagement(window, nativeLifecycle) : null;
   let nativeForeground = false, groupListScroll = 0;
