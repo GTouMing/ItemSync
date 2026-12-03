@@ -35,11 +35,19 @@ class PresenceTrackerTest {
     @Test
     void keepsPeersThatShareTheGroupAmongOthers() {
         PresenceTracker tracker = new PresenceTracker(GROUP, SELF, () -> T0);
-
-        tracker.onPeerDiscovered(peer("node-a", "device-a", Set.of(OTHER_GROUP, GROUP)));
+        PresenceTracker other = new PresenceTracker(OTHER_GROUP, SELF, () -> T0);
+        var both = peer("node-a", "device-a", Set.of(OTHER_GROUP, GROUP));
+        tracker.onPeerDiscovered(both);
+        other.onPeerDiscovered(both);
 
         assertEquals(1, tracker.online().size());
         assertEquals(Set.of(OTHER_GROUP, GROUP), tracker.online().get(0).peer().groupIds());
+
+        var remaining = peer("node-a", "device-a", Set.of(OTHER_GROUP));
+        tracker.onPeerDiscovered(remaining);
+        other.onPeerDiscovered(remaining);
+        assertTrue(tracker.online().isEmpty());
+        assertEquals(List.of(new PresenceTracker.Presence(remaining, T0)), other.online());
     }
 
     @Test

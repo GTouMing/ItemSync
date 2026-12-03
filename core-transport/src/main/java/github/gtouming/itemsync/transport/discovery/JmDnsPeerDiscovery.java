@@ -150,6 +150,12 @@ public final class JmDnsPeerDiscovery implements PeerDiscovery {
     public void advertise(PeerAdvertisement advertisement) throws IOException {
         Objects.requireNonNull(advertisement, "advertisement");
         ServiceInfo info = serviceInfoFor(advertisement);
+        if (advertised != null && advertised.getPort() == info.getPort()
+                && advertisement.deviceId().value().equals(advertised.getPropertyString("deviceId"))) {
+            // Updating TXT in place leaves unchanged groups visible throughout the update.
+            advertised.setText(info.getTextBytes());
+            return;
+        }
         if (advertised != null) {
             jmDns.unregisterService(advertised);
         }
