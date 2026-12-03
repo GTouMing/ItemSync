@@ -164,13 +164,24 @@ public record DesktopConfig(Path dataDir, List<DesktopGroup> groups,
      * group's root (ADR-0035: one root per group, no shared or nested roots).
      */
     public DesktopConfig addGroup(DesktopGroup group) throws IOException {
+        DesktopConfig updated = withAddedGroup(group);
+        updated.save();
+        return updated;
+    }
+
+    /** Validates the addition without persisting a group that may fail to start. */
+    public DesktopConfig withAddedGroup(DesktopGroup group) {
         Objects.requireNonNull(group, "group");
         if (findGroup(group.id()).isPresent()) {
             throw new IllegalArgumentException("duplicate sync group: " + group.id().value());
         }
         List<DesktopGroup> updated = new ArrayList<>(groups);
         updated.add(group);
-        return withGroups(updated);
+        return new DesktopConfig(dataDir, updated, port, launchCommand, debounce);
+    }
+
+    public void save() throws IOException {
+        persist(this);
     }
 
     /**

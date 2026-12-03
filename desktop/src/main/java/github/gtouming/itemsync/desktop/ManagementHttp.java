@@ -208,6 +208,9 @@ final class ManagementHttp implements AutoCloseable {
             if (name == null
                     || (!path.equals("/groups/create") && !path.matches("/groups/join/[a-z0-9]{8}"))) { status(ex, 400); return; }
         }
+        GroupId id;
+        Path root;
+        CompletableFuture<Path> chosen;
         synchronized (sessions) {
             if (!valid(token)) { status(ex, 401); return; }
             if (path.equals("/root/pick")) {
@@ -216,21 +219,33 @@ final class ManagementHttp implements AutoCloseable {
                 openPicker = chooseRoot.get(); roots.put(token, openPicker);
                 status(ex, 202); return;
             }
-            var chosen = roots.get(token);
+            chosen = roots.get(token);
             if (chosen == null) { status(ex, 409); return; }
             if (!chosen.isDone()) { status(ex, save ? 409 : 202); return; }
-            Path root;
             try { root = chosen.join(); }
             catch (CompletionException failed) { roots.remove(token); status(ex, 500); return; }
             if (root == null) { roots.remove(token); status(ex, 204); return; }
             if (!save) { send(ex, "text/plain", root.toString().getBytes(StandardCharsets.UTF_8)); return; }
-            GroupId id = path.equals("/groups/create") ? GroupId.random() : GroupId.parse(path.substring("/groups/join/".length()));
+            id = path.equals("/groups/create") ? GroupId.random() : GroupId.parse(path.substring("/groups/join/".length()));
             if (service.groups().stream().anyMatch(g -> g.id().equals(id))) { status(ex, 409); return; }
             if (service.groups().size() >= github.gtouming.itemsync.platform.desktop.DesktopConfig.MAX_GROUPS) { status(ex, 422); return; }
-            try { service.addManagementGroup(id, name, root); }
-            catch (IllegalArgumentException invalid) { status(ex, 400); return; }
-            catch (IOException failed) { status(ex, 500); return; }
             roots.remove(token);
+        }
+        // Starting the group scans its root. Screen lock must not wait for that scan.
+        try {
+            service.addManagementGroup(id, name, root);
+        } catch (IOException | RuntimeException failure) {
+            synchronized (sessions) {
+                if (!valid(token)) { status(ex, 401); return; }
+                roots.putIfAbsent(token, chosen);
+            }
+            if (failure instanceof IllegalArgumentException) { status(ex, 400); return; }
+            System.getLogger(ManagementHttp.class.getName()).log(System.Logger.Level.WARNING,
+                    "Group activation failed: {0}", failure.getClass().getSimpleName());
+            status(ex, 500); return;
+        }
+        synchronized (sessions) {
+            if (!valid(token)) { status(ex, 401); return; }
             send(ex, "text/plain", id.value().getBytes(StandardCharsets.US_ASCII));
         }
     }

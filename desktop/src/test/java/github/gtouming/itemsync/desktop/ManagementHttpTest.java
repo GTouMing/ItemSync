@@ -2,10 +2,13 @@ package github.gtouming.itemsync.desktop;
 
 import com.google.gson.JsonParser;
 import github.gtouming.itemsync.domain.identity.GroupId;
+import github.gtouming.itemsync.domain.identity.NodeId;
 import github.gtouming.itemsync.domain.security.NodeUnlockKey;
 import github.gtouming.itemsync.platform.desktop.DesktopConfig;
 import github.gtouming.itemsync.platform.desktop.DesktopGroup;
 import github.gtouming.itemsync.platform.desktop.DesktopSecurity;
+import github.gtouming.itemsync.sync.engine.transport.TlsRemotePeer;
+import github.gtouming.itemsync.transport.tls.TlsIdentity;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import java.net.http.HttpClient;
@@ -190,7 +193,9 @@ class ManagementHttpTest {
     }
 
     @Test void createAndJoinPersistOnlyTheDirectoryChosenByTheAuthorizedPage() throws Exception {
-        var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
+        int port;
+        try (var socket = new java.net.ServerSocket(0)) { port = socket.getLocalPort(); }
+        var config = DesktopConfig.create(temp.resolve("data"), List.of(), port, "", Duration.ofSeconds(30));
         var choice = new java.util.concurrent.atomic.AtomicReference<Path>();
         try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
              var http = new ManagementHttp(new DesktopSecurity(config.dataDir()), service,
@@ -209,6 +214,11 @@ class ManagementHttpTest {
             var created = post(http, "/groups/create", "Archive", first);
             assertEquals(200, created.statusCode());
             assertTrue(created.body().matches("[a-z0-9]{8}"));
+            GroupId archive = GroupId.parse(created.body());
+            var runningArchive = service.groupRuntimes().get(archive);
+            assertNotNull(runningArchive, "creating the first group must start it without restarting the node");
+            assertEquals(choice.get().toRealPath(), service.status(archive).root());
+            service.syncNow(archive);
             assertEquals(200, post(http, "/devices/" + created.body(), "", first).statusCode());
             assertEquals(409, post(http, "/groups/create", "Replay", first).statusCode());
             post(http, "/root/pick", "", first);
@@ -216,7 +226,14 @@ class ManagementHttpTest {
             choice.set(java.nio.file.Files.createDirectory(temp.resolve("b")));
             post(http, "/root/pick", "", first);
             assertEquals(409, post(http, "/groups/join/" + created.body(), "Duplicate", first).statusCode());
-            assertEquals("work0002", post(http, "/groups/join/work0002", "Work", first).body());
+            var peer = TlsIdentity.generate("archive-peer");
+            runningArchive.allowClient(peer.fingerprint());
+            try (var connection = TlsRemotePeer.connect("127.0.0.1", port, peer,
+                    service.status(archive).fingerprint(), archive, NodeId.of("archive-peer"), temp.resolve("downloads"))) {
+                connection.manifest(archive, 0L);
+                assertEquals("work0002", post(http, "/groups/join/work0002", "Work", first).body());
+                connection.manifest(archive, 0L);
+            }
             var saved = DesktopConfig.load(config.dataDir()).groups();
             assertEquals(List.of("Archive", "Work"), saved.stream().map(DesktopGroup::name).toList());
             assertEquals(choice.get().toRealPath(), saved.get(1).root());
@@ -224,7 +241,34 @@ class ManagementHttpTest {
             http.desktopActive(false);
             assertEquals(401, post(http, "/groups/create", "Locked", first).statusCode());
             assertEquals(saved, DesktopConfig.load(config.dataDir()).groups());
-            assertTrue(service.groupRuntimes().isEmpty());
+            assertSame(runningArchive, service.groupRuntimes().get(archive));
+            assertEquals(choice.get().toRealPath(), service.status(GroupId.parse("work0002")).root());
+            service.syncNow(GroupId.parse("work0002"));
+        }
+    }
+
+    @Test void failedFirstActivationLeavesNoGroupAndAllowsRetryOnTheSameNode() throws Exception {
+        var occupied = new java.net.ServerSocket(0);
+        try {
+            var config = DesktopConfig.create(temp.resolve("data"), List.of(), occupied.getLocalPort(),
+                    "", Duration.ofSeconds(30));
+            var root = java.nio.file.Files.createDirectory(temp.resolve("root"));
+            var original = java.nio.file.Files.writeString(root.resolve("original.txt"), "keep");
+            try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+                 var http = new ManagementHttp(new DesktopSecurity(config.dataDir()), service,
+                         () -> java.util.concurrent.CompletableFuture.completedFuture(root))) {
+                String page = post(http, "/setup", UUID.randomUUID().toString(), null).body();
+                post(http, "/root/pick", "", page);
+                assertEquals(500, post(http, "/groups/join/work0002", "Work", page).statusCode());
+                assertTrue(service.groupRuntimes().isEmpty());
+                assertTrue(DesktopConfig.load(config.dataDir()).groups().isEmpty());
+                assertEquals("keep", java.nio.file.Files.readString(original));
+                occupied.close();
+                assertEquals(200, post(http, "/groups/join/work0002", "Work", page).statusCode());
+                assertEquals(root.toRealPath(), service.status(GroupId.parse("work0002")).root());
+            }
+        } finally {
+            occupied.close();
         }
     }
 
