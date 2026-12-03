@@ -33,7 +33,11 @@ public final class PresenceTracker implements PeerDiscoveryListener {
 
     @Override
     public void onPeerDiscovered(DiscoveredPeer peer) {
-        if (!peer.groupIds().contains(groupId) || selfNodeId.equals(peer.nodeId())) {
+        if (selfNodeId.equals(peer.nodeId())) {
+            return;
+        }
+        if (!peer.groupIds().contains(groupId)) {
+            if (peers.remove(peer.nodeId()) != null) notifyListeners();
             return;
         }
         Presence previous = peers.put(peer.nodeId(), new Presence(peer, clock.get()));

@@ -10,6 +10,7 @@ import github.gtouming.itemsync.domain.model.ManifestEntry;
 import github.gtouming.itemsync.store.blob.FileSystemBlobStore;
 import github.gtouming.itemsync.store.metadata.jdbc.JdbcMetadataStore;
 import github.gtouming.itemsync.sync.apply.PathResolvers;
+import github.gtouming.itemsync.sync.engine.group.GroupRuntime.RemovalState;
 import github.gtouming.itemsync.sync.engine.transport.ManifestSnapshot;
 import github.gtouming.itemsync.sync.engine.transport.TlsRemotePeer;
 import github.gtouming.itemsync.transport.discovery.PeerAdvertisement;
@@ -23,6 +24,7 @@ import github.gtouming.itemsync.transport.net.FrameConnection;
 import github.gtouming.itemsync.transport.net.FrameHandler;
 import github.gtouming.itemsync.transport.net.TlsTransportClient;
 import github.gtouming.itemsync.transport.net.TlsTransportServer;
+import github.gtouming.itemsync.transport.pairing.PairingStatusClient;
 import github.gtouming.itemsync.transport.tls.TlsIdentity;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -34,16 +36,22 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -107,6 +115,58 @@ class SyncDeviceTest {
     }
 
     @Test
+    void removalWaitsForTheCurrentRunAndLeavesOtherGroupsAvailable() throws Exception {
+        var group = device.group(GROUP_A);
+        var started = new CountDownLatch(1);
+        var finish = new CountDownLatch(1);
+        var worker = Executors.newSingleThreadExecutor();
+        try {
+            var current = worker.submit(() -> group.runSerialized(() -> {
+                started.countDown();
+                try {
+                    if (!finish.await(10, TimeUnit.SECONDS)) throw new IOException("run not released");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(interrupted);
+                }
+                return group.syncNow();
+            }));
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            assertEquals(RemovalState.WAITING, group.requestRemoval());
+            assertThrows(IOException.class, group::syncNow);
+            device.group(GROUP_B).syncNow();
+            group.cancelRemoval();
+            assertEquals(RemovalState.NONE, group.removalState());
+            assertEquals(RemovalState.WAITING, group.requestRemoval());
+            finish.countDown();
+            current.get(5, TimeUnit.SECONDS);
+            assertEquals(RemovalState.READY, group.removalState());
+            assertThrows(IOException.class, group::notifyPeers);
+            group.cancelRemoval();
+            group.syncNow();
+        } finally {
+            finish.countDown();
+            worker.shutdownNow();
+            assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void failedNestedRunCannotAuthorizeRemovalEvenWhenTheTriggerHandlesItsException() throws Exception {
+        var group = device.group(GROUP_A);
+        group.runSerialized(() -> {
+            assertEquals(RemovalState.WAITING, group.requestRemoval());
+            assertThrows(IOException.class, () -> group.runSerialized(() -> { throw new IOException("sync failed"); }));
+            return List.of();
+        });
+        assertEquals(RemovalState.SYNC_FAILED, group.requestRemoval());
+        assertThrows(IOException.class, group::syncNow);
+        group.cancelRemoval();
+        group.syncNow();
+        assertEquals(RemovalState.READY, group.requestRemoval());
+    }
+
+    @Test
     void servesEachGroupsOwnManifestOnTheSharedSyncPort() throws Exception {
         write(rootA, "a.txt", "from-a");
         write(rootB, "b.txt", "from-b");
@@ -129,6 +189,61 @@ class SyncDeviceTest {
                     "group B reported the inbound connection of group A");
             assertFalse(device.hasInboundConnection(GROUP_A, bobIdentity.fingerprint()),
                     "group A reported the inbound connection of group B");
+        }
+    }
+
+    @Test
+    void addsAndRemovesAGroupWhileTheExistingConnectionContinuesServing() throws Exception {
+        Path root = Files.createDirectories(temp.resolve("new-root"));
+        write(root, "new.txt", "new-group");
+        int port = device.port();
+        var existing = device.group(GROUP_A);
+        try (TlsRemotePeer peerA = connect(GROUP_A, aliceIdentity)) {
+            peerA.manifest(GROUP_A, 0L);
+            device.addGroup(new SyncDevice.GroupConfig(OTHER_GROUP, "Added", root,
+                    Set.of(bobIdentity.fingerprint()), (group, fingerprint) -> true));
+            assertEquals(port, device.port());
+            assertSame(existing, device.group(GROUP_A));
+            assertEquals(Set.of(GROUP_A, GROUP_B, OTHER_GROUP), device.advertisement().groupIds());
+            try (TlsRemotePeer added = connect(OTHER_GROUP, bobIdentity)) {
+                assertEquals(List.of("new.txt"), paths(added.manifest(OTHER_GROUP, 0L)));
+                var status = PairingStatusClient.query("127.0.0.1", device.pairingPort(), aliceIdentity,
+                        deviceIdentity.fingerprint(), OTHER_GROUP, NODE, DEVICE, Duration.ofSeconds(5));
+                assertTrue(status.response().trustsPeer());
+                device.removeGroup(OTHER_GROUP);
+                await(() -> !added.isConnected(), "the removed group's inbound connection closes");
+            }
+            assertNull(device.group(OTHER_GROUP));
+            assertEquals(Set.of(GROUP_A, GROUP_B), device.advertisement().groupIds());
+            assertTrue(peerA.isConnected());
+            assertEquals(List.of(), paths(peerA.manifest(GROUP_A, 0L)));
+            assertThrows(IOException.class, () -> {
+                try (TlsRemotePeer removed = connect(OTHER_GROUP, bobIdentity)) {
+                    removed.manifest(OTHER_GROUP, 0L);
+                }
+            });
+            assertThrows(IOException.class, () -> PairingStatusClient.query("127.0.0.1", device.pairingPort(),
+                    aliceIdentity, deviceIdentity.fingerprint(), OTHER_GROUP, NODE, DEVICE, Duration.ofSeconds(5)));
+        }
+    }
+
+    @Test
+    void rollsBackAFailedAdditionAndCanServeANewGroupAfterRemovingTheLastOne() throws Exception {
+        Path root = Files.createDirectories(temp.resolve("new-root"));
+        assertThrows(IllegalArgumentException.class, () -> device.addGroup(new SyncDevice.GroupConfig(
+                OTHER_GROUP, root, Set.of(" "))));
+        assertEquals(Set.of(GROUP_A, GROUP_B), device.groups().keySet());
+        assertEquals(Set.of(GROUP_A, GROUP_B), device.advertisement().groupIds());
+        int port = device.port();
+        device.removeGroup(GROUP_A);
+        device.removeGroup(GROUP_B);
+        assertTrue(device.groups().isEmpty());
+        assertNull(device.advertisement());
+        device.addGroup(new SyncDevice.GroupConfig(OTHER_GROUP, root, Set.of(aliceIdentity.fingerprint())));
+        assertEquals(port, device.port());
+        assertEquals(Set.of(OTHER_GROUP), device.advertisement().groupIds());
+        try (TlsRemotePeer peer = connect(OTHER_GROUP, aliceIdentity)) {
+            assertEquals(List.of(), paths(peer.manifest(OTHER_GROUP, 0L)));
         }
     }
 

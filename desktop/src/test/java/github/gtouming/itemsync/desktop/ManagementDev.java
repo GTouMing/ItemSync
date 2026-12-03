@@ -19,8 +19,8 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import javafx.application.Platform;
-import javafx.stage.DirectoryChooser;
+import javax.swing.JFileChooser;
+import javax.swing.SwingUtilities;
 
 /** Interactive test fixture. Does not accept a user data directory or start LAN discovery. */
 public final class ManagementDev {
@@ -35,6 +35,7 @@ public final class ManagementDev {
         Path data = root.resolve("data");
         GroupId id = GroupId.parse("test0001");
         boolean empty = List.of(args).contains("--empty");
+        boolean existingAutostartWithoutCommand = List.of(args).contains("--existing-autostart-without-command");
         DesktopConfig config = DesktopConfig.create(data, empty ? List.of() : List.of(new DesktopGroup(id,
                 "联调归档组", root.resolve("sync"), false)), 47800, "", Duration.ofSeconds(30));
         Path database = Files.createDirectories(data.resolve("db")).resolve("itemsync.sqlite");
@@ -46,19 +47,27 @@ public final class ManagementDev {
         DesktopService service;
         try { service = DesktopService.open(config, key); }
         finally { Arrays.fill(key, '\0'); }
-        Platform.startup(() -> Platform.setImplicitExit(false));
+        var simulatedEntry = new ManagementAutostart.StartupEntry() {
+            private boolean enabled = existingAutostartWithoutCommand;
+
+            @Override public boolean isEnabled() { return enabled; }
+            @Override public void enable(String command) { enabled = true; }
+            @Override public void disable() { enabled = false; }
+        };
         ManagementHttp http = new ManagementHttp(new DesktopSecurity(data), service, () -> {
             var choice = new CompletableFuture<Path>();
-            Platform.runLater(() -> {
+            SwingUtilities.invokeLater(() -> {
                 try {
-                    DirectoryChooser dialog = new DirectoryChooser();
-                    dialog.setTitle("选择本机同步目录");
-                    var selected = dialog.showDialog(null);
-                    choice.complete(selected == null ? null : selected.toPath());
+                    JFileChooser dialog = new JFileChooser();
+                    dialog.setDialogTitle("选择本机同步目录");
+                    dialog.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+                    dialog.setAcceptAllFileFilterUsed(false);
+                    var approved = dialog.showDialog(null, "选择") == JFileChooser.APPROVE_OPTION;
+                    choice.complete(approved ? dialog.getSelectedFile().toPath() : null);
                 } catch (RuntimeException | LinkageError failure) { choice.completeExceptionally(failure); }
             });
             return choice;
-        });
+        }, new ManagementAutostart(() -> existingAutostartWithoutCommand ? null : "ItemSync.exe --background", simulatedEntry));
         var listener = new UserSessionListener() {
             @Override public void userSessionDeactivated(UserSessionEvent event) {
                 http.desktopActive(false);

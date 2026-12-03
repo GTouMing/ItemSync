@@ -11,6 +11,7 @@ import github.gtouming.itemsync.domain.model.Conflict;
 import github.gtouming.itemsync.domain.model.FileVersion;
 import github.gtouming.itemsync.domain.model.GroupDevice;
 import github.gtouming.itemsync.domain.model.Item;
+import github.gtouming.itemsync.domain.model.SyncRoot;
 import github.gtouming.itemsync.domain.model.SyncRun;
 import github.gtouming.itemsync.domain.model.Trigger;
 import github.gtouming.itemsync.domain.model.TriggerType;
@@ -20,6 +21,7 @@ import github.gtouming.itemsync.platform.desktop.NioDirectoryWatcher;
 import github.gtouming.itemsync.platform.desktop.ProcessWatcher;
 import github.gtouming.itemsync.store.blob.BlobStore;
 import github.gtouming.itemsync.store.blob.FileSystemBlobStore;
+import github.gtouming.itemsync.store.metadata.GroupDataReset;
 import github.gtouming.itemsync.store.metadata.jdbc.JdbcMetadataStore;
 import github.gtouming.itemsync.sync.apply.PathResolvers;
 import github.gtouming.itemsync.sync.apply.PhysicalPathResolver;
@@ -43,6 +45,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -74,26 +77,32 @@ public final class DesktopService implements AutoCloseable {
     private final TlsIdentity identity;
     private final JdbcMetadataStore store;
     private final TrustStore trustStore;
-    private final SyncDevice device;
-    private final List<GroupSession> sessions;
-    private final Map<GroupId, GroupSession> sessionsByGroup;
+    private final DeviceId deviceId;
+    private final BlobStore blobs;
+    private final PhysicalPathResolver physical;
+    private volatile SyncDevice device;
+    private volatile Map<GroupId, GroupSession> sessionsByGroup;
+    private boolean closed;
     private final ReentrantLock storeLock;
 
     private DesktopService(DesktopConfig config, NodeId nodeId, TlsIdentity identity,
                            JdbcMetadataStore store, TrustStore trustStore, SyncDevice device,
-                           List<GroupSession> sessions, ReentrantLock storeLock) {
+                           List<GroupSession> sessions, ReentrantLock storeLock,
+                           DeviceId deviceId, BlobStore blobs, PhysicalPathResolver physical) {
         this.config = config;
         this.nodeId = nodeId;
         this.identity = identity;
         this.store = store;
         this.trustStore = trustStore;
         this.device = device;
-        this.sessions = sessions;
+        this.deviceId = deviceId;
+        this.blobs = blobs;
+        this.physical = physical;
         Map<GroupId, GroupSession> byGroup = new LinkedHashMap<>();
         for (GroupSession session : sessions) {
             byGroup.put(session.group().id(), session);
         }
-        this.sessionsByGroup = Map.copyOf(byGroup);
+        this.sessionsByGroup = Collections.unmodifiableMap(byGroup);
         this.storeLock = storeLock;
     }
 
@@ -147,7 +156,7 @@ public final class DesktopService implements AutoCloseable {
             throw e;
         }
         return new DesktopService(config, nodeId, identity, store, trustStore, device,
-                List.copyOf(sessions), storeLock);
+                sessions, storeLock, deviceId, blobs, physical);
     }
 
     private static SyncDevice openDevice(NodeId nodeId, DeviceId deviceId, TlsIdentity identity,
@@ -159,18 +168,22 @@ public final class DesktopService implements AutoCloseable {
         for (DesktopGroup group : groups) {
             // PinnedTrustManager rejects an empty set; "none" never matches a certificate.
             // Trusted peers are added dynamically through the device list of that group.
-            groupConfigs.add(new SyncDevice.GroupConfig(group.id(), group.name(), group.root(),
-                    Set.of("none"), trustStore::isTrusted));
+            groupConfigs.add(groupConfig(group, trustStore));
         }
         return new SyncDevice(nodeId, deviceId, identity, store, blobs, physical, groupConfigs,
                 config.port(), config.dataDir().resolve("transfer"), null);
+    }
+
+    private static SyncDevice.GroupConfig groupConfig(DesktopGroup group, TrustStore trustStore) {
+        return new SyncDevice.GroupConfig(group.id(), group.name(), group.root(), Set.of("none"),
+                trustStore::isTrusted);
     }
 
     private static GroupSession openGroup(DesktopGroup group, GroupRuntime runtime, NodeId nodeId,
                                           TlsIdentity identity, JdbcMetadataStore store,
                                           BlobStore blobs, PhysicalPathResolver physical,
                                           TrustStore trustStore, DesktopConfig config,
-                                          ReentrantLock storeLock) throws Exception {
+                                          ReentrantLock storeLock) throws IOException {
         PeerTrustCoordinator peerTrust = new PeerTrustCoordinator(identity, runtime, trustStore);
         ConflictResolver conflictResolver = new ConflictResolver(group.root(), store, physical,
                 group.id(), nodeId, Instant::now);
@@ -234,15 +247,163 @@ public final class DesktopService implements AutoCloseable {
     }
 
     synchronized void addManagementGroup(GroupId id, String name, Path root) throws IOException {
+        if (closed) throw new IOException("the desktop service is closed");
         Path selected = root.toRealPath();
         if (!Files.isDirectory(selected) || selected.startsWith(config.dataDir().toRealPath())) {
             throw new IllegalArgumentException("invalid sync root");
         }
-        changeConfig(current -> current.addGroup(new DesktopGroup(id, name, selected)));
+        var group = new DesktopGroup(id, name, selected);
+        var candidate = config.withAddedGroup(group);
+        var activation = new GroupActivation(group);
+        storeLock.lock();
+        try {
+            // GroupRuntime scans immediately. Roll back its metadata if activation fails.
+            store.inTransaction(metadata -> {
+                try {
+                    activation.start(candidate);
+                    activation.saving = true;
+                    candidate.save();
+                    return null;
+                } catch (IOException failure) {
+                    throw new UncheckedIOException(failure);
+                }
+            });
+            var next = new LinkedHashMap<>(sessionsByGroup);
+            next.put(id, activation.session);
+            device = activation.target;
+            sessionsByGroup = Collections.unmodifiableMap(next);
+            config = candidate;
+        } catch (RuntimeException failure) {
+            if (failure instanceof UncheckedIOException io) {
+                activation.rollback(io.getCause());
+                throw io.getCause();
+            }
+            activation.rollback(failure);
+            throw failure;
+        } finally {
+            storeLock.unlock();
+        }
+    }
+
+    private final class GroupActivation {
+        private final DesktopGroup group;
+        private final boolean first = device == null;
+        private SyncDevice target;
+        private GroupSession session;
+        private boolean attached;
+        private boolean saving;
+
+        GroupActivation(DesktopGroup group) { this.group = group; }
+
+        void start(DesktopConfig candidate) throws IOException {
+            target = first ? openDevice(nodeId, deviceId, identity, store, blobs, physical,
+                    List.of(group), trustStore, candidate) : device;
+            var runtime = first ? target.group(group.id()) : target.addGroup(groupConfig(group, trustStore));
+            attached = true;
+            session = openGroup(group, runtime, nodeId, identity, store, blobs, physical,
+                    trustStore, candidate, storeLock);
+        }
+
+        void rollback(Throwable failure) {
+            if (session != null) session.close();
+            try {
+                if (attached) {
+                    if (first) target.close(); else target.removeGroup(group.id());
+                }
+            } catch (IOException | RuntimeException rollback) {
+                failure.addSuppressed(rollback);
+            }
+            if (saving) {
+                try { config.save(); }
+                catch (IOException rollback) { failure.addSuppressed(rollback); }
+            }
+        }
+    }
+
+    /**
+     * Points one group at a new sync root and clears the metadata that described the old
+     * one. The old root keeps its files; a moved group has no history it could replay there.
+     * The new root takes effect on the next start, because the group is mounted on the root
+     * it was opened with.
+     */
+    public synchronized void changeGroupRoot(GroupId groupId, Path root) throws IOException {
+        if (closed) throw new IOException("the desktop service is closed");
+        Objects.requireNonNull(root, "root");
+        DesktopGroup group = groups().stream().filter(g -> g.id().equals(groupId)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Unknown group"));
+        Path selected = root.toRealPath();
+        if (!Files.isDirectory(selected)) {
+            throw new IllegalArgumentException("invalid sync root");
+        }
+        // withGroups rejects a root that is nested with, or equal to, another group's.
+        DesktopConfig candidate = config.changeRoot(groupId, selected);
+        if (!selected.equals(group.root())) {
+            storeLock.lock();
+            try {
+                GroupDataReset.reset(store, groupId,
+                        new SyncRoot(selected.toString(), group.name(), null));
+            } finally {
+                storeLock.unlock();
+            }
+        }
+        candidate.save();
+        config = candidate;
     }
 
     record DeviceRow(String id, String name, String presence, boolean locallyTrusted,
                      String remoteTrust) {}
+
+    /**
+     * Freezes new runs of one group and reports whether its current run has settled. The
+     * group keeps serving its peers until {@link #finishRemoval} closes it, so a removal that
+     * is cancelled or fails leaves the group exactly as it was.
+     */
+    public GroupRuntime.RemovalState requestManagementRemoval(GroupId groupId) {
+        GroupRuntime runtime = groupRuntimes().get(groupId);
+        return runtime == null ? GroupRuntime.RemovalState.NONE : runtime.requestRemoval();
+    }
+
+    /** Reads the removal state of one group without starting a removal. */
+    public GroupRuntime.RemovalState removalStateOf(GroupId groupId) {
+        GroupRuntime runtime = groupRuntimes().get(groupId);
+        return runtime == null ? GroupRuntime.RemovalState.NONE : runtime.removalState();
+    }
+
+    /** Undoes a pending removal so the group accepts runs again. */
+    public void cancelManagementRemoval(GroupId groupId) {
+        GroupRuntime runtime = groupRuntimes().get(groupId);
+        if (runtime != null) runtime.cancelRemoval();
+    }
+
+    /**
+     * Closes one group and drops it from the running device and the persisted configuration.
+     * The caller must have seen {@link GroupRuntime.RemovalState#READY}; deleting while a run
+     * is in flight would fight that run for the shared metadata store.
+     */
+    synchronized void finishManagementRemoval(GroupId groupId) throws IOException {
+        if (closed) throw new IOException("the desktop service is closed");
+        GroupSession session = sessionsByGroup.get(groupId);
+        GroupRuntime runtime = groupRuntimes().get(groupId);
+        if (session == null || runtime == null) throw new IllegalArgumentException("Unknown group");
+        if (runtime.removalState() != GroupRuntime.RemovalState.READY) {
+            throw new IOException("the sync group still has a run in flight");
+        }
+        Map<GroupId, GroupSession> remaining = new LinkedHashMap<>(sessionsByGroup);
+        remaining.remove(groupId);
+        storeLock.lock();
+        try {
+            // removeGroup closes the runtime and its group scoped connections itself.
+            session.close();
+            device.removeGroup(groupId);
+            // The metadata of a deleted group must not survive into a later re-add.
+            GroupDataReset.delete(store, groupId);
+            config = config.removeGroup(groupId);
+            config.save();
+            sessionsByGroup = Collections.unmodifiableMap(remaining);
+        } finally {
+            storeLock.unlock();
+        }
+    }
 
     List<DeviceRow> managementDevices(GroupId groupId) {
         DesktopGroup group = groups().stream().filter(g -> g.id().equals(groupId)).findFirst()
@@ -305,7 +466,7 @@ public final class DesktopService implements AutoCloseable {
      */
     public List<SyncRunResult> syncAllNow() throws IOException {
         List<SyncRunResult> combined = new ArrayList<>();
-        for (GroupSession session : sessions) {
+        for (GroupSession session : sessionsByGroup.values()) {
             combined.addAll(syncNow(session));
         }
         return List.copyOf(combined);
@@ -374,8 +535,51 @@ public final class DesktopService implements AutoCloseable {
         requireSession(groupId).peerTrust().untrustPeer(peer);
     }
 
+    /**
+     * Turns this device's own trust for one known device of a group on or off. Unlike the
+     * {@link #trustPeer} overloads this works for an offline device, because the pinned
+     * fingerprint is read from the stored device row instead of an announcement.
+     */
+    public void setManagementTrust(GroupId groupId, DeviceId deviceId, boolean trusted)
+            throws IOException {
+        GroupSession session = requireSession(groupId);
+        GroupDevice known;
+        storeLock.lock();
+        try {
+            known = store.devices().find(groupId, deviceId).orElse(null);
+        } finally {
+            storeLock.unlock();
+        }
+        if (known == null) throw new IllegalArgumentException("Unknown device");
+        if (trusted) {
+            session.peerTrust().trustFingerprint(known.certFingerprint());
+        } else {
+            session.peerTrust().untrustFingerprint(known.certFingerprint());
+        }
+    }
+
+    /** Records one known device of a group without a discovery round; used by tests. */
+    void storeManagementDevice(GroupId groupId, String deviceId, String fingerprint)
+            throws IOException {
+        storeLock.lock();
+        try {
+            store.inTransaction(metadata -> {
+                metadata.devices().upsert(new GroupDevice(groupId, DeviceId.of(deviceId),
+                        deviceId, fingerprint, null, Instant.now()));
+                return null;
+            });
+        } finally {
+            storeLock.unlock();
+        }
+    }
+
+    /** Whether this device's own pin exists for a certificate of one group; used by tests. */
+    boolean isTrustedForTest(GroupId groupId, String fingerprint) {
+        return trustStore.isTrusted(groupId, fingerprint);
+    }
+
     public void reconcileTrustedPeers() {
-        for (GroupSession session : sessions) {
+        for (GroupSession session : sessionsByGroup.values()) {
             session.peerTrust().reconcileTrustedPeers();
             rememberOnlineDevices(session.group().id(),
                     session.peerTrust().onlinePeers());
@@ -457,7 +661,7 @@ public final class DesktopService implements AutoCloseable {
     }
 
     public void refreshRemoteTrust() {
-        for (GroupSession session : sessions) {
+        for (GroupSession session : sessionsByGroup.values()) {
             session.peerTrust().refreshRemoteTrust();
         }
     }
@@ -618,8 +822,10 @@ public final class DesktopService implements AutoCloseable {
     }
 
     @Override
-    public void close() {
-        for (GroupSession session : sessions) {
+    public synchronized void close() {
+        if (closed) return;
+        closed = true;
+        for (GroupSession session : sessionsByGroup.values()) {
             session.close();
         }
         if (device != null) {
@@ -736,7 +942,7 @@ public final class DesktopService implements AutoCloseable {
     }
 
     private GroupSession firstSessionOrNull() {
-        return sessions.isEmpty() ? null : sessions.get(0);
+        return sessionsByGroup.values().stream().findFirst().orElse(null);
     }
 
     private GroupSession requireFirstSession() {

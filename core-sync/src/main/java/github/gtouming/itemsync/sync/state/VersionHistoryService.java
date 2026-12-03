@@ -62,7 +62,18 @@ public final class VersionHistoryService {
                 .collect(java.util.stream.Collectors.toList());
     }
 
+    /**
+     * The recent versions of one file. A file of another group is reported as missing rather
+     * than as an empty list, so a caller cannot tell a foreign item apart from a real one.
+     */
     public List<FileVersion> versions(ItemId itemId) {
+        Objects.requireNonNull(itemId, "itemId");
+        Item item = store.items().findById(itemId)
+                .orElseThrow(() -> new IllegalArgumentException("item not found: " + itemId.value()));
+        if (!item.groupId().equals(groupId)) {
+            throw new IllegalArgumentException("item does not belong to this group: "
+                    + itemId.value());
+        }
         return store.versions().recent(itemId, 10);
     }
 
@@ -71,6 +82,9 @@ public final class VersionHistoryService {
         Objects.requireNonNull(versionId, "versionId");
         Item item = store.items().findById(itemId)
                 .orElseThrow(() -> new IOException("item not found: " + itemId.value()));
+        if (!item.groupId().equals(groupId)) {
+            throw new IOException("item does not belong to this group: " + itemId.value());
+        }
         if (item.kind() != ItemKind.FILE) {
             throw new IOException("item is not a file: " + item.logicalPath().value());
         }

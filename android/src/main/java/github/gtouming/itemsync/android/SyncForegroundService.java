@@ -67,6 +67,8 @@ public final class SyncForegroundService extends Service {
     private static final String TAG = "ItemSyncService";
     private static final String CHANNEL_ID = "itemsync";
     private static final int NOTIFICATION_ID = 1;
+    static final String METADATA_DATABASE = "itemsync.sqlite";
+    private static final String RELOAD_GROUPS = "github.gtouming.itemsync.RELOAD_GROUPS";
 
     private final IBinder binder = new LocalBinder();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -85,6 +87,12 @@ public final class SyncForegroundService extends Service {
     private volatile boolean started;
     private volatile int lastOnlineCount = -1;
     private volatile String lastTrustWarning;
+    private ScheduledFuture<?> reconcileTask;
+    private ScheduledFuture<?> intervalTask;
+
+    static Intent configurationChanged(Context context) {
+        return new Intent(context, SyncForegroundService.class).setAction(RELOAD_GROUPS);
+    }
 
     public static boolean isRunning() {
         return running;
@@ -122,6 +130,11 @@ public final class SyncForegroundService extends Service {
         if (!started) {
             started = true;
             executor.execute(this::startNode);
+        } else if (intent != null && RELOAD_GROUPS.equals(intent.getAction())) {
+            executor.execute(() -> {
+                closeNode();
+                startNode();
+            });
         }
         return START_STICKY;
     }
@@ -313,6 +326,31 @@ public final class SyncForegroundService extends Service {
         return running && service != null && service.isReady();
     }
 
+    static List<PeerTrustCoordinator.PeerView> managementPeers(GroupId groupId) {
+        SyncForegroundService service = instance;
+        if (!running || service == null || !service.peerTrusts.containsKey(groupId)) return null;
+        var peers = service.peerViews(groupId, true);
+        return running && instance == service && service.peerTrusts.containsKey(groupId) ? peers : null;
+    }
+
+    /**
+     * The running service, or null when it is stopped. Rule editing reads and writes the
+     * metadata store, which only the bound service owns.
+     */
+    static SyncForegroundService live() {
+        SyncForegroundService service = instance;
+        return running && service != null ? service : null;
+    }
+
+    static boolean requestSyncAllIfReady() {
+        SyncForegroundService service = instance;
+        if (!running || service == null || !service.isReady()) {
+            return false;
+        }
+        service.requestSyncAll();
+        return true;
+    }
+
     static boolean requestSyncIfReady(GroupId groupId) {
         SyncForegroundService service = instance;
         if (!running || service == null || !service.isReady()) {
@@ -461,19 +499,15 @@ public final class SyncForegroundService extends Service {
                 return;
             }
             acquireMulticastLock();
-            List<GroupId> groupIds = new ArrayList<>(groups.size());
             List<SyncDevice.GroupConfig> groupConfigs = new ArrayList<>(groups.size());
             for (AndroidGroup group : groups) {
                 Path root = Compat.path(group.rootPath());
                 Files.createDirectories(root);
-                groupIds.add(group.id());
                 // Trusted peers are added dynamically through the device list of that group.
                 groupConfigs.add(new SyncDevice.GroupConfig(group.id(), group.name(), root,
                         Compat.set("none"), trustStore::isTrusted));
             }
-            trustStore.retainOnly(groupIds);
-
-            store = new AndroidSqliteMetadataStore(this, "itemsync.sqlite");
+            store = new AndroidSqliteMetadataStore(this, METADATA_DATABASE);
             InetAddress discoveryAddress = preferredDiscoveryAddress();
             device = new SyncDevice(nodeId, deviceId, identity, store,
                     new FileSystemBlobStore(new File(getFilesDir(), "data").toPath()),
@@ -522,10 +556,10 @@ public final class SyncForegroundService extends Service {
                 watchers.put(group.id(), watcher);
             }
 
-            scheduler.scheduleWithFixedDelay(this::reconcile, 10, 10, TimeUnit.SECONDS);
+            reconcileTask = scheduler.scheduleWithFixedDelay(this::reconcile, 10, 10, TimeUnit.SECONDS);
             int interval = config.intervalSeconds();
             if (interval > 0) {
-                scheduler.scheduleWithFixedDelay(this::requestSyncAll, interval, interval,
+                intervalTask = scheduler.scheduleWithFixedDelay(this::requestSyncAll, interval, interval,
                         TimeUnit.SECONDS);
             }
             if (device.discoveryAvailable()) {
@@ -727,7 +761,7 @@ public final class SyncForegroundService extends Service {
     }
 
     private Notification notification(String text) {
-        Intent intent = new Intent(this, MainActivity.class);
+        Intent intent = new Intent(this, ManagementActivity.class);
         PendingIntent pending = PendingIntent.getActivity(this, 0, intent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, CHANNEL_ID)
@@ -748,6 +782,8 @@ public final class SyncForegroundService extends Service {
     }
 
     private void closeNode() {
+        if (reconcileTask != null) { reconcileTask.cancel(false); reconcileTask = null; }
+        if (intervalTask != null) { intervalTask.cancel(false); intervalTask = null; }
         synchronized (this) {
             for (ScheduledFuture<?> future : debounces.values()) {
                 future.cancel(false);

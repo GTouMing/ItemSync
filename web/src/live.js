@@ -1,16 +1,62 @@
-import { createApp, ref, shallowRef, computed, onMounted, onUnmounted } from 'vue';
-import { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn } from '@lucide/vue';
+// 实时管理页入口：按所选同步组装载设备、冲突、同步与删除状态。
+import { createApp, ref, shallowRef, computed, nextTick, onMounted, onUnmounted } from 'vue';
+import { Layers, Folder, Monitor, Smartphone, Laptop, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil, Play, Trash2 } from '@lucide/vue';
 import { render } from './page.html';
-import { devicePage } from './devices.js';
+import { devicePage, deviceRows, writeTrust } from './devices.js';
+import { trustControl, trustSummary } from './trust.js';
+import { runSync, syncControl } from './sync.js';
+import { readConflicts, writeResolution, conflictPage, conflictControl, resolutions } from './conflicts.js';
+import { writeRemoval, deleteGroup, removalControl } from './removal.js';
+import { androidManagement } from './android-management.js';
 import './style.css';
 
-createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn }, setup() {
+createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil, Play, Trash2 }, setup() {
+  const android = document.documentElement.dataset.platform === 'android';
+  const androidPort = android ? androidManagement(window, nativeLifecycle) : null;
+  let nativeForeground = false, groupListScroll = 0;
   const scenario = ref('checking'), password = ref(''), error = ref(''), busy = ref(false);
   const groups = ref([]), pageState = shallowRef(), deleted = ref(false);
+  const conflictState = shallowRef();
   const form = ref(''), name = ref(''), groupId = ref(''), root = ref(''), editing = ref(false);
+  const nameField = ref(null), renameButton = ref(null);
+  const settingsOpen = ref(false), autostart = shallowRef(null), autostartBusy = ref(false), autostartError = ref('');
   let draft = 0, picking = false;
   function begin(mode) {
     ++draft; picking = false; form.value = mode; name.value = ''; groupId.value = ''; root.value = ''; error.value = ''; editing.value = false;
+  }
+  async function openRename() {
+    const target = groups.value.find(g => g.id === pageState.value.group);
+    if (!target) return;
+    begin('rename'); name.value = target.name;
+    await nextTick(); nameField.value?.focus();
+  }
+  async function closeEditor() {
+    const restoreFocus = form.value === 'rename';
+    begin('');
+    if (restoreFocus) { await nextTick(); renameButton.value?.focus(); }
+  }
+  async function rename() {
+    if (editing.value || !name.value.trim()) return;
+    const id = previous, current = draft, version = epoch;
+    const inContext = () => current === draft && version === epoch;
+    editing.value = true; error.value = '';
+    try {
+      const r = await api('/groups/' + encodeURIComponent(id) + '/rename', name.value.trim());
+      if (!inContext()) return;
+      if (r.status === 401) { hide('locked'); return; }
+      if (r.status === 404) {
+        select(null); groups.value = groups.value.filter(g => g.id !== id); deleted.value = true; return;
+      }
+      if (r.status === 400) { error.value = '请输入 1 到 80 个字符，不含控制字符。'; return; }
+      if (r.status !== 200) throw r;
+      const saved = await r.text();
+      if (!saved.trim()) throw new SyntaxError();
+      if (!inContext()) return;
+      groups.value = groups.value.map(g => g.id === id ? { ...g, name: saved } : g);
+      await closeEditor();
+    } catch {
+      if (inContext()) error.value = '无法确认保存结果，请重新载入管理页确认组名。';
+    } finally { if (inContext()) editing.value = false; }
   }
   async function pick() {
     if (editing.value) return;
@@ -26,6 +72,7 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
       if (current !== draft) return;
       if (r.status === 401) { hide('locked'); return; }
       if (r.status === 204) { error.value = '已取消选择目录'; return; }
+      if (android && r.status === 400) { error.value = 'ItemSync 无法直接读写该目录，请改选或新建应用专用目录'; return; }
       if (r.status === 409 || r.status === 202) { error.value = '请先关闭已打开的目录选择器，再重新选择'; return; }
       if (!r.ok) throw r;
       const path = await r.text(); if (current === draft) root.value = path;
@@ -45,12 +92,12 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
       }
       const id = await r.text(); if (current !== draft) return;
       begin(''); previous = id; deleted.value = false;
-      if (!document.hidden && document.hasFocus()) await retry();
+      if (android ? nativeForeground : !document.hidden && document.hasFocus()) await retry();
     } catch { if (current === draft) error.value = '未收到保存结果，请先重新读取组列表，勿重复提交'; }
     finally { if (current === draft) editing.value = false; }
   }
   let token = '', epoch = 0, previous = null, timer;
-  const workers = navigator.serviceWorker, tab = crypto.randomUUID();
+  const workers = android ? undefined : navigator.serviceWorker, tab = android ? null : crypto.randomUUID();
   let departed = false;
   function donate(event) {
     if (event.source === workers.controller && event.data === 'management-donor')
@@ -65,8 +112,8 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
       controller.postMessage({ type: 'management-arrival', tab: oldTab }, [port2]);
     });
   }
-  const release = key => fetch('/release', { method: 'POST', credentials: 'omit',
-    headers: { 'X-ItemSync-Session': key }, keepalive: true }).catch(() => {});
+  const release = key => (android ? androidPort.request('/release', key) : fetch('/release', { method: 'POST', credentials: 'omit',
+    headers: { 'X-ItemSync-Session': key }, keepalive: true })).catch(() => {});
   async function start() {
     const oldTab = performance.getEntriesByType('navigation')[0]?.type === 'reload' ? history.state?.itemSyncTab : null;
     history.replaceState({ itemSyncTab: tab }, '');
@@ -95,8 +142,48 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
     if (cause instanceof SyntaxError) return `${stage}：本机服务返回的数据格式异常`;
     return `${stage}：浏览器未能完成请求`;
   }
-  const api = (path, body) => fetch(path, { method: 'POST', cache: 'no-store', credentials: 'omit',
+  const api = (path, body) => android ? androidPort.request(path, token, body) : fetch(path, { method: 'POST', cache: 'no-store', credentials: 'omit',
     headers: token ? { 'X-ItemSync-Session': token } : {}, body, signal: AbortSignal.timeout(12000) });
+  function toggleSettings() {
+    settingsOpen.value = !settingsOpen.value;
+    if (settingsOpen.value) loadAutostart();
+  }
+  function loadAutostart() { return requestAutostart(); }
+  function changeAutostart(event) {
+    const requested = event.target.checked;
+    event.target.checked = autostart.value.enabled;
+    return requestAutostart(requested);
+  }
+  async function requestAutostart(requested) {
+    if (autostartBusy.value || scenario.value !== 'normal') return;
+    const version = epoch;
+    const update = requested !== undefined;
+    autostartBusy.value = true;
+    autostartError.value = '';
+    if (!update) autostart.value = null;
+    try {
+      const r = await api(update ? '/settings/autostart/update' : '/settings/autostart',
+        update ? String(requested) : undefined);
+      if (version !== epoch) return;
+      if (r.status === 401) { hide('locked'); return; }
+      if (r.status === 404) { autostart.value = null; autostartError.value = '当前环境不支持开机自启设置。'; return; }
+      if (r.status === 409 && update) {
+        autostart.value = null;
+        autostartError.value = '没有可用的启动命令，未开启开机自启。';
+        return;
+      }
+      if (!r.ok) throw r;
+      const state = await r.json();
+      if (typeof state.enabled !== 'boolean' || typeof state.canEnable !== 'boolean') throw new SyntaxError();
+      if (version === epoch) autostart.value = state;
+    } catch (cause) {
+      if (version !== epoch) return;
+      autostart.value = null;
+      autostartError.value = update ? '无法确认保存结果，请重新读取开机自启状态。' : failure('读取开机自启状态', cause);
+    } finally {
+      if (version === epoch) autostartBusy.value = false;
+    }
+  }
   const page = devicePage(async id => {
     const version = epoch;
     try {
@@ -105,26 +192,153 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
       if (response.status === 401) { hide('locked'); return []; }
       if (response.status === 404) throw Object.assign(new Error('该组已删除'), { code: 'deleted' });
       if (!response.ok) throw new Error();
-      const result = await response.json();
-      if (result.group !== id) throw new Error();
-      return result.devices.map(d => ({ ...d, online: d.presence === 'ONLINE', local: d.locallyTrusted,
-        remote: { TRUSTED: '已信任', UNTRUSTED: '未信任', UNKNOWN: '未知' }[d.remoteTrust] }));
+      return deviceRows(await response.json(), id);
     } catch (cause) {
       if (cause.code === 'deleted') throw cause;
       throw Object.assign(new Error('设备查询失败'), { code: 'unavailable' });
     }
   }, Date.now, value => {
     pageState.value = value;
+    // 拿到新列表就说明上一次拒绝的原因已经过去，不再显示。
+    if (value.phase === 'ready') trust.clear();
     if (value.phase === 'deleted') {
       groups.value = groups.value.filter(g => g.id !== value.group);
       previous = null; deleted.value = true;
     }
+  }, async (group, deviceId, trusted) => {
+    const version = epoch;
+    let rows;
+    try {
+      // 字符串请求体会以 text/plain;charset=UTF-8 发送，该接口要求如此。
+      rows = await writeTrust(api, group, deviceId, trusted);
+    } catch (cause) {
+      // 页面已切走后返回的写入，不能再去改动新选中组的行。
+      if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+      if (cause.code === 'locked') { hide('locked'); throw cause; }
+      throw cause;
+    }
+    if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+    return rows;
   });
   pageState.value = page.state;
+  const trust = trustControl(page);
+
+  const conflicts = conflictPage(async group => {
+    const version = epoch;
+    try {
+      return await readConflicts(api, group);
+    } catch (cause) {
+      if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+      if (cause.code === 'locked') { hide('locked'); throw Object.assign(new Error(), { code: 'unavailable' }); }
+      // 冲突面板只是可选的一节。缺路由、旧版本原生桥不支持、或它自己返回 404，
+      // 都不能解读为「组已删除」：那由设备列表决定，在这里清空会把仍然存在的组藏起来。
+      // 因此只报告该面板不可用。
+      if (cause.code === 'notFound') throw Object.assign(new Error(), { code: 'unavailable' });
+      throw cause;
+    }
+  }, Date.now, value => {
+    conflictState.value = value;
+    // 拿到新的冲突列表，说明上一次拒绝的原因已经过去。
+    if (value.phase === 'ready') conflictHit.clear();
+  }, async (group, conflictId, choice) => {
+    const version = epoch;
+    let rows;
+    try {
+      rows = await writeResolution(api, group, conflictId, choice);
+    } catch (cause) {
+      if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+      if (cause.code === 'locked') { hide('locked'); throw cause; }
+      throw cause;
+    }
+    if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+    return rows;
+  });
+  conflictState.value = conflicts.state;
+  const conflictHit = conflictControl(conflicts);
+
+  const sync = syncControl({ sync: async group => {
+    const version = epoch;
+    let list;
+    try {
+      // 两个同步接口都只接受空的文本请求体。
+      list = await runSync(api, group);
+    } catch (cause) {
+      if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+      if (cause.code === 'locked') { hide('locked'); throw cause; }
+      throw cause;
+    }
+    if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+    return list;
+  } });
+
+  const removal = removalControl({
+    removal: (group, action) => writeRemoval(api, group, action),
+    remove: group => deleteGroup(api, group),
+    onExpired: () => hide('locked')
+  });
+  // 两个原生桥现在都支持同步、删除与规则。只有冲突和历史是桌面端独有，
+  // 因为 Android 服务既没有冲突解析，也没有版本历史。
+  const serverTools = true;
+  const conflictSupported = !android;
+
+  /**
+   * 只弹确认，不发任何请求。组照常同步，用户改变主意也没有任何代价，
+   * 不会把组留在冻结状态。
+   */
+  function askRemoval() {
+    if (!serverTools || !previous) return;
+    return removal.ask(previous);
+  }
+  async function requestSync() {
+    if (!serverTools || !previous) return;
+    const group = previous;
+    const { outcome } = await sync.run('group', group);
+    // 一次同步会重写该组的冲突，所以那份列表要重新读取。
+    if (outcome === 'done' && previous === group && conflictSupported) conflicts.select(group);
+  }
+  async function requestSyncAll() {
+    if (!serverTools) return;
+    const { outcome } = await sync.run('all');
+    if (outcome === 'done' && previous && conflictSupported) conflicts.select(previous);
+  }
+  async function retryRemoval() {
+    if (!serverTools || !previous) return;
+    return removal.begin(previous);
+  }
+  async function cancelRemoval() {
+    if (!serverTools) return;
+    return removal.cancel();
+  }
+  async function confirmDelete() {
+    if (!serverTools) return;
+    // 用户已回答确认：此时才冻结该组，并向服务端发出请求。
+    if (removal.asking.value) return removal.begin(removal.group.value);
+    const group = removal.group.value;
+    const { outcome } = await removal.confirm();
+    if (outcome === 'deleted' && group) forgetGroup(group);
+    else if (outcome === 'notFound' && group) await retry();
+  }
+  async function resolveConflict(row, choice) {
+    if (!serverTools) return;
+    return conflictHit.resolve(row, choice);
+  }
+  /** 该组确实已删除：直接从列表移除，不必等下一次读取。 */
+  function forgetGroup(group) {
+    groups.value = groups.value.filter(g => g.id !== group);
+    if (previous === group) { previous = null; page.clear(); }
+    deleted.value = true;
+    conflicts.clear();
+    sync.clearGroup();
+    removal.reset();
+  }
   function hide(reason) {
     ++epoch; groups.value = []; scenario.value = reason; password.value = ''; busy.value = false;
-    if (reason === 'locked') { begin(''); token = ''; previous = null; deleted.value = false; page.clear(); }
-    else page.conceal();
+    settingsOpen.value = false; autostart.value = null; autostartBusy.value = false; autostartError.value = '';
+    trust.clear(); conflictHit.clear(); sync.clear();
+    // 页面离开时若仍有删除请求，会把组留在冻结状态，所以先取消它。
+    removal.abandon();
+    if (reason === 'locked') { begin(''); token = ''; previous = null; groupListScroll = 0; deleted.value = false; page.clear(); conflicts.clear(); }
+    else { if (form.value === 'rename') begin(''); page.conceal(); conflicts.conceal(); }
   }
   async function retry() {
     const version = ++epoch;
@@ -141,6 +355,7 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
       groups.value = list; scenario.value = 'normal';
       if (list.some(g => g.id === previous)) await page.select(previous);
       else if (previous) { previous = null; deleted.value = true; page.clear(); }
+      if (android && !previous && !form.value) restoreGroupList();
     } catch (cause) { if (version === epoch) { hide('uncertain'); error.value = failure(stage, cause); } }
     finally { if (version === epoch) busy.value = false; }
   }
@@ -159,11 +374,42 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
     } catch (cause) { if (version === epoch) { hide('uncertain'); error.value = failure(stage, cause); } }
     finally { if (version === epoch) busy.value = false; }
   }
-  function select(id) { begin(''); deleted.value = false; previous = id; return page.select(id); }
-  function refresh() { if (!form.value && scenario.value === 'normal' && previous && page.state.phase !== 'loading') return page.select(previous); }
+  function restoreGroupList() {
+    nextTick(() => { if (scenario.value === 'normal' && !previous && !form.value) window.scrollTo(0, groupListScroll); });
+  }
+  function select(id) {
+    if (android && id && !previous && !form.value) groupListScroll = window.scrollY;
+    begin(''); deleted.value = false; previous = id; trust.clear(); conflictHit.clear(); sync.clearGroup(); removal.reset();
+    const result = page.select(id);
+    conflicts.select(conflictSupported ? id : null);
+    if (android && id) nextTick(() => { if (previous === id) window.scrollTo(0, 0); });
+    if (android && !id) restoreGroupList();
+    return result;
+  }
+  function refresh() {
+    if (form.value || scenario.value !== 'normal' || !previous || page.state.phase === 'loading' || page.writing !== null) return;
+    // 冲突列表属于同一片界面，所以跟设备列表一起重读——
+    // 除非正有一条处理在进行，否则新的读取会把它的结果丢掉。
+    if (conflicts.resolving === null) conflicts.select(previous);
+    return page.select(previous);
+  }
   function visible() {
     clearInterval(timer); hide(document.hidden && picking ? 'picking' : 'checking');
     if (!document.hidden) { retry(); timer = setInterval(refresh, 15000); }
+  }
+  function nativeLifecycle(event) {
+    if (departed) return;
+    if (event === 'back') {
+      if (editing.value) return;
+      if (scenario.value === 'normal' && (form.value || previous)) select(null);
+      else api('/page/close').catch(() => {});
+      return;
+    }
+    clearInterval(timer);
+    if (event === 'locked') { hide('locked'); return; }
+    nativeForeground = event === 'foreground';
+    hide(picking ? 'picking' : 'checking');
+    if (nativeForeground) { retry(); timer = setInterval(refresh, 15000); }
   }
   function blur() { if (token) { clearInterval(timer); hide(picking ? 'picking' : 'checking'); } }
   function focus() { if (token && !departed && !document.hidden) visible(); }
@@ -175,13 +421,28 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
   function restored(event) { if (event.persisted) { departed = false; visible(); } }
   onMounted(async () => {
     window.addEventListener('pagehide', leave); window.addEventListener('pageshow', restored);
+    if (android) return;
     window.addEventListener('blur', blur); window.addEventListener('focus', focus);
     await start(); document.addEventListener('visibilitychange', visible);
   });
   onUnmounted(() => { workers?.removeEventListener('message', donate); document.removeEventListener('visibilitychange', visible);
     window.removeEventListener('blur', blur); window.removeEventListener('focus', focus);
-    window.removeEventListener('pagehide', leave); window.removeEventListener('pageshow', restored); leave(); });
-  return { live: true, form, name, groupId, root, editing, begin, pick, add, scenario, password, error, busy, enter, retry, select, refresh, groups, pageState, deleted,
+    window.removeEventListener('pagehide', leave); window.removeEventListener('pageshow', restored); leave(); androidPort?.close(); });
+  return { live: true, android, form, name, groupId, root, editing, begin, pick, add, scenario, password, error, busy, enter, retry, select, refresh, groups, pageState, deleted,
+    nameField, renameButton, openRename, closeEditor, rename,
+    settingsOpen, toggleSettings, autostart, autostartBusy, autostartError, loadAutostart, changeAutostart,
+    trustBusy: trust.busy, trustError: trust.error, toggleTrust: trust.toggle, trustSummary,
+    conflictSupported, serverTools,
+    syncBusy: sync.busy, requestSync, requestSyncAll,
+    groupSync: computed(() => sync.result.value?.scope === 'group' ? sync.result.value : null),
+    allSync: computed(() => sync.result.value?.scope === 'all' ? sync.result.value : null),
+    groupSyncError: computed(() => sync.error.value?.scope === 'group' ? sync.error.value.text : ''),
+    allSyncError: computed(() => sync.error.value?.scope === 'all' ? sync.error.value.text : ''),
+    conflictState, conflictBusy: conflictHit.busy, conflictError: conflictHit.error, resolutions, resolveConflict,
+    removalState: removal.state, removalError: removal.error, removalNote: removal.note,
+    removalAsking: removal.asking,
+    removalBusy: computed(() => removal.busy),
+    askRemoval, retryRemoval, cancelRemoval, confirmDelete,
     blocked: computed(() => scenario.value !== 'normal'), group: computed(() => groups.value.find(g => g.id === pageState.value.group)),
     time: t => new Date(t).toLocaleTimeString('zh-CN', { hour12: false }) };
 } }).mount('#app');
