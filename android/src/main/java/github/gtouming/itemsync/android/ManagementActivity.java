@@ -100,7 +100,10 @@ public final class ManagementActivity extends ComponentActivity {
             }
 
             @Override public void onPageFinished(WebView view, String url) {
-                if (PAGE.equals(url) && port == null) connect(view);
+                // Every load of the page needs its own channel: a reload discards the old port
+                // with the document, so keeping the old value would leave the new page without
+                // a channel and every request would sit unanswered.
+                if (PAGE.equals(url)) connect(view);
             }
         });
         var content = new FrameLayout(this);
@@ -118,6 +121,11 @@ public final class ManagementActivity extends ComponentActivity {
     }
 
     private void connect(WebView view) {
+        // A reload replaced the document, so the previous channel has no peer left.
+        if (port != null) {
+            port.close();
+            port = null;
+        }
         var channel = view.createWebMessageChannel();
         port = channel[0];
         port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
