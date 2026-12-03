@@ -333,6 +333,24 @@ public final class SyncForegroundService extends Service {
         return running && instance == service && service.peerTrusts.containsKey(groupId) ? peers : null;
     }
 
+    /**
+     * The running service, or null when it is stopped. Rule editing reads and writes the
+     * metadata store, which only the bound service owns.
+     */
+    static SyncForegroundService live() {
+        SyncForegroundService service = instance;
+        return running && service != null ? service : null;
+    }
+
+    static boolean requestSyncAllIfReady() {
+        SyncForegroundService service = instance;
+        if (!running || service == null || !service.isReady()) {
+            return false;
+        }
+        service.requestSyncAll();
+        return true;
+    }
+
     static boolean requestSyncIfReady(GroupId groupId) {
         SyncForegroundService service = instance;
         if (!running || service == null || !service.isReady()) {

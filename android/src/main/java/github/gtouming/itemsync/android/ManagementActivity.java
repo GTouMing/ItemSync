@@ -27,6 +27,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import github.gtouming.itemsync.domain.identity.GroupId;
+
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -139,7 +141,7 @@ public final class ManagementActivity extends Activity {
         } catch (IllegalStateException | IllegalArgumentException | com.google.gson.JsonParseException invalid) {
             return;
         }
-        if (path.equals("/root/pick") || path.equals("/root/result") || path.equals("/legacy") || path.equals("/page/close")) {
+        if (path.equals("/root/pick") || path.equals("/root/result") || path.equals("/page/close")) {
             uiRequest(id, path, token);
             return;
         }
@@ -158,9 +160,24 @@ public final class ManagementActivity extends Activity {
             var completed = result;
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
-                if (completed.status() == 200 && (path.equals("/groups/create") || path.startsWith("/groups/join/"))) {
+                // A group change takes effect by restarting the service with the new config.
+                boolean changed = completed.status() == 200
+                        && (path.equals("/groups/create") || path.startsWith("/groups/join/")
+                            || path.matches("/groups/[a-z0-9]{8}/enabled"));
+                boolean deleted = completed.status() == 204
+                        && path.matches("/groups/[a-z0-9]{8}/delete");
+                if (changed || deleted) {
                     needsApply = true;
                     applyConfiguration();
+                }
+                // A delete only succeeds with the service stopped, so bring it back for the
+                // groups that remain rather than leaving sync off without saying so.
+                if (deleted && AndroidSyncConfig.of(this).hasEnabledGroups()) {
+                    try {
+                        startForegroundService(new Intent(this, SyncForegroundService.class));
+                    } catch (RuntimeException failure) {
+                        Log.w(TAG, "Unable to restart the sync service after a delete", failure);
+                    }
                 }
                 if (generation != pageGeneration) return;
                 if (path.equals("/release") || path.equals("/setup") || path.equals("/unlock") || path.equals("/state")
@@ -181,6 +198,55 @@ public final class ManagementActivity extends Activity {
             default -> {
                 if (path.matches("/groups/join/[a-z0-9]{8}")) yield session.addGroup(token, true, path.substring(13), body);
                 if (path.matches("/devices/[a-z0-9]{8}")) yield session.devices(token, path.substring(9), devices::read);
+                if (path.matches("/groups/[a-z0-9]{8}/rename")) yield session.renameGroup(token, groupOf(path), body);
+                if (path.matches("/groups/[a-z0-9]{8}/enabled")) {
+                    yield session.setGroupEnabled(token, groupOf(path), "true".equals(body));
+                }
+                if (path.matches("/groups/[a-z0-9]{8}/delete")) {
+                    // Deleting the metadata races a running group runtime, so stop the
+                    // service first; the reply path restarts it for the remaining groups.
+                    if (!session.isAuthorized(token)) yield new ManagementSession.Reply(401);
+                    stopService(new Intent(this, SyncForegroundService.class));
+                    yield session.removeGroup(token, groupOf(path), getApplicationContext());
+                }
+                if (path.matches("/groups/[a-z0-9]{8}/removal")) {
+                    if (!session.isAuthorized(token)) yield new ManagementSession.Reply(401);
+                    // Stopping the service is what makes deletion safe here, so "request"
+                    // does exactly that and reports readiness straight away; "cancel" is a
+                    // no-op because the service restart covers it.
+                    if ("request".equals(body) && SyncForegroundService.isRunning()) {
+                        stopService(new Intent(this, SyncForegroundService.class));
+                    }
+                    yield new ManagementSession.Reply(200, java.util.Map.of("state", "READY"));
+                }
+                if (path.matches("/devices/[a-z0-9]{8}/[A-Za-z0-9-]{1,64}/trust")) {
+                    String[] parts = path.split("/");
+                    yield session.setTrust(token, parts[2], parts[3], "true".equals(body),
+                            getApplicationContext());
+                }
+                if (path.matches("/groups/[a-z0-9]{8}/sync")) {
+                    yield requestSync(token, groupOf(path));
+                }
+                if (path.equals("/sync/all")) yield requestSyncAll(token);
+                if (path.matches("/status/[a-z0-9]{8}")) yield session.status(token, groupOf(path));
+                if (path.matches("/groups/[a-z0-9]{8}/root")) {
+                    ManagementSession.Reply moved = session.changeRoot(token, groupOf(path),
+                            getApplicationContext());
+                    if (moved.status() == 200) { needsApply = true; applyConfiguration(); }
+                    yield moved;
+                }
+                if (path.matches("/rules/[a-z0-9]{8}")) yield session.rules(token, groupOf(path));
+                if (path.matches("/rules/[a-z0-9]{8}/add")) {
+                    yield session.addRule(token, groupOf(path), body);
+                }
+                if (path.matches("/rules/[a-z0-9]{8}/[^/]{1,64}/enabled")) {
+                    String[] parts = path.split("/");
+                    yield session.setRuleEnabled(token, parts[2], parts[3], "true".equals(body));
+                }
+                if (path.matches("/rules/[a-z0-9]{8}/[^/]{1,64}/delete")) {
+                    String[] parts = path.split("/");
+                    yield session.deleteRule(token, parts[2], parts[3]);
+                }
                 yield new ManagementSession.Reply(404);
             }
         };
@@ -195,11 +261,6 @@ public final class ManagementActivity extends Activity {
             return;
         }
         if (!resumed) { reply(id, new ManagementSession.Reply(409)); return; }
-        if (path.equals("/legacy")) {
-            reply(id, new ManagementSession.Reply(204));
-            startActivity(new Intent(this, MainActivity.class));
-            return;
-        }
         if (pickerOpen) { reply(id, new ManagementSession.Reply(409)); return; }
         pickerOpen = true;
         pickerToken = token;
@@ -247,6 +308,42 @@ public final class ManagementActivity extends Activity {
             Log.w(TAG, "Unable to verify sync directory", failure);
             pickerResult = new ManagementSession.Reply(500);
         }
+    }
+
+    /**
+     * Asks the running service to sync. Android has no synchronous run result to report, so
+     * the answer is an accepted-and-started reply rather than counters the page could trust.
+     */
+    private ManagementSession.Reply requestSync(String token, String id) {
+        if (!session.isAuthorized(token)) return new ManagementSession.Reply(401);
+        GroupId group;
+        try {
+            group = GroupId.parse(id);
+        } catch (IllegalArgumentException invalid) {
+            return new ManagementSession.Reply(404);
+        }
+        if (AndroidSyncConfig.of(this).groups().stream().noneMatch(g -> g.id().equals(group))) {
+            return new ManagementSession.Reply(404);
+        }
+        // A stopped or still-starting service cannot be asked; a silent no-op would look like
+        // a completed sync, so say the service is not ready instead.
+        if (!SyncForegroundService.requestSyncIfReady(group)) {
+            return new ManagementSession.Reply(409);
+        }
+        return new ManagementSession.Reply(202);
+    }
+
+    private ManagementSession.Reply requestSyncAll(String token) {
+        if (!session.isAuthorized(token)) return new ManagementSession.Reply(401);
+        if (!SyncForegroundService.requestSyncAllIfReady()) {
+            return new ManagementSession.Reply(409);
+        }
+        return new ManagementSession.Reply(202);
+    }
+
+    /** The 8-character group id at the second segment of a path like /groups/abcd1234/rename. */
+    private static String groupOf(String path) {
+        return path.split("/")[2];
     }
 
     private static String string(JsonObject message, String key) {

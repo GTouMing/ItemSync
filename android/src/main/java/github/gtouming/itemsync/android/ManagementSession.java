@@ -99,6 +99,241 @@ final class ManagementSession {
         return rows == null ? new Reply(503) : new Reply(200, new Devices(id, rows));
     }
 
+    synchronized Reply renameGroup(String presented, String id, String body) {
+        if (!isAuthorized(presented)) return new Reply(401);
+        AndroidGroup group = find(id);
+        if (group == null) return new Reply(404);
+        if (body == null || body.length() > 320) return new Reply(400);
+        String name = body.trim();
+        if (name.isEmpty() || name.length() > 80 || body.chars().anyMatch(Character::isISOControl)) {
+            return new Reply(400);
+        }
+        try {
+            config.renameGroup(group.id(), name);
+        } catch (IllegalArgumentException invalid) {
+            return new Reply(400);
+        } catch (IllegalStateException failed) {
+            android.util.Log.w("ItemSyncManagement", "Unable to rename a group", failed);
+            return new Reply(500);
+        }
+        return new Reply(200, name);
+    }
+
+    synchronized Reply setGroupEnabled(String presented, String id, boolean enabled) {
+        if (!isAuthorized(presented)) return new Reply(401);
+        AndroidGroup group = find(id);
+        if (group == null) return new Reply(404);
+        try {
+            config.setGroupEnabled(group.id(), enabled);
+        } catch (IllegalArgumentException invalid) {
+            return new Reply(404);
+        } catch (IllegalStateException failed) {
+            android.util.Log.w("ItemSyncManagement", "Unable to change a group flag", failed);
+            return new Reply(500);
+        }
+        // The service is restarted by the activity; say so instead of implying it is live.
+        return new Reply(200, new Flip(id, enabled, true));
+    }
+
+    /**
+     * Toggles one known device's pin for one group. The decision is local, so an offline
+     * device can be trusted or revoked; the fingerprint comes from the stored device row.
+     */
+    synchronized Reply setTrust(String presented, String id, String deviceId, boolean trusted,
+                                android.content.Context context) {
+        if (!isAuthorized(presented)) return new Reply(401);
+        AndroidGroup group = find(id);
+        if (group == null) return new Reply(404);
+        if (deviceId == null || deviceId.length() > 64) return new Reply(400);
+        String fingerprint;
+        try (var store = new AndroidSqliteMetadataStore(context,
+                SyncForegroundService.METADATA_DATABASE)) {
+            var device = store.devices().findByGroup(group.id()).stream()
+                    .filter(candidate -> candidate.deviceId().value().equals(deviceId))
+                    .findFirst().orElse(null);
+            if (device == null) return new Reply(404);
+            fingerprint = device.certFingerprint();
+        }
+        if (fingerprint == null || fingerprint.isEmpty()) return new Reply(409);
+        try {
+            var trust = new AndroidTrustStore(context);
+            if (trusted) trust.trust(group.id(), fingerprint);
+            else trust.untrust(group.id(), fingerprint);
+        } catch (IOException failed) {
+            android.util.Log.w("ItemSyncManagement", "Unable to change device trust", failed);
+            return new Reply(500);
+        }
+        return new Reply(200, new TrustFlip(id, deviceId, trusted));
+    }
+
+    record TrustFlip(String group, String device, boolean locallyTrusted) {}
+
+    record Status(String group, String name, String root, boolean enabled, boolean running,
+                  String fingerprint) {}
+
+    /**
+     * One group's state. Android has no per-group run record to report, so this is the
+     * configuration plus whether the service is currently serving anything.
+     */
+    synchronized Reply status(String presented, String id) {
+        if (!isAuthorized(presented)) return new Reply(401);
+        AndroidGroup group = find(id);
+        if (group == null) return new Reply(404);
+        boolean running = SyncForegroundService.isRunningAndReady() && group.enabled();
+        return new Reply(200, new Status(id, group.name(), group.rootPath(), group.enabled(),
+                running, config.fingerprint()));
+    }
+
+    /** Moves one group to a root the native picker supplied, never one the page named. */
+    synchronized Reply changeRoot(String presented, String id, android.content.Context context) {
+        if (!isAuthorized(presented)) return new Reply(401);
+        AndroidGroup group = find(id);
+        if (group == null) return new Reply(404);
+        if (selectedRoot == null) return new Reply(409);
+        try {
+            config.changeRoot(group.id(), selectedRoot.getAbsolutePath());
+        } catch (IllegalArgumentException invalid) {
+            return new Reply(400);
+        } catch (IllegalStateException failed) {
+            android.util.Log.w("ItemSyncManagement", "Unable to change a group root", failed);
+            return new Reply(500);
+        }
+        selectedRoot = null;
+        // The group is mounted on the root it started with, so this needs a service restart.
+        return new Reply(200, new Status(id, group.name(), group.rootPath(), group.enabled(),
+                SyncForegroundService.isRunningAndReady() && group.enabled(), config.fingerprint()));
+    }
+
+    record RuleRow(String id, boolean enabled, String kind, Object config, boolean readable) {}
+
+    record Rules(String group, List<RuleRow> rules) {}
+
+    /**
+     * The rules of one group, decoded so the page does not parse the stored JSON. An
+     * unreadable rule still appears so the page can offer to delete it.
+     */
+    synchronized Reply rules(String presented, String id) {
+        if (!isAuthorized(presented)) return new Reply(401);
+        AndroidGroup group = find(id);
+        if (group == null) return new Reply(404);
+        var service = SyncForegroundService.live();
+        if (service == null) return new Reply(409);
+        return new Reply(200, new Rules(id, decode(service.triggers(group.id()))));
+    }
+
+    synchronized Reply addRule(String presented, String id, String body) {
+        if (!isAuthorized(presented)) return new Reply(401);
+        AndroidGroup group = find(id);
+        if (group == null) return new Reply(404);
+        if (body == null || body.length() > 4096) return new Reply(400);
+        github.gtouming.itemsync.sync.trigger.TriggerConfig config;
+        try {
+            config = github.gtouming.itemsync.sync.trigger.TriggerConfigCodec.decode(body);
+        } catch (RuntimeException invalid) {
+            return new Reply(400);
+        }
+        var service = SyncForegroundService.live();
+        if (service == null) return new Reply(409);
+        try {
+            service.addTrigger(group.id(), config);
+        } catch (IllegalStateException notStarted) {
+            return new Reply(409);
+        } catch (IOException failed) {
+            android.util.Log.w("ItemSyncManagement", "Unable to add a rule", failed);
+            return new Reply(500);
+        }
+        return new Reply(200, new Rules(id, decode(service.triggers(group.id()))));
+    }
+
+    synchronized Reply setRuleEnabled(String presented, String id, String ruleId, boolean enabled) {
+        if (!isAuthorized(presented)) return new Reply(401);
+        AndroidGroup group = find(id);
+        if (group == null) return new Reply(404);
+        var service = SyncForegroundService.live();
+        if (service == null) return new Reply(409);
+        try {
+            service.setTriggerEnabled(group.id(),
+                    new github.gtouming.itemsync.domain.identity.TriggerId(ruleId), enabled);
+        } catch (IOException missing) {
+            return new Reply(404);
+        }
+        return new Reply(200, new Rules(id, decode(service.triggers(group.id()))));
+    }
+
+    synchronized Reply deleteRule(String presented, String id, String ruleId) {
+        if (!isAuthorized(presented)) return new Reply(401);
+        AndroidGroup group = find(id);
+        if (group == null) return new Reply(404);
+        var service = SyncForegroundService.live();
+        if (service == null) return new Reply(409);
+        try {
+            service.deleteTrigger(group.id(),
+                    new github.gtouming.itemsync.domain.identity.TriggerId(ruleId));
+        } catch (IOException missing) {
+            return new Reply(404);
+        }
+        return new Reply(200, new Rules(id, decode(service.triggers(group.id()))));
+    }
+
+    private static List<RuleRow> decode(List<github.gtouming.itemsync.domain.model.Trigger> triggers) {
+        List<RuleRow> rows = new ArrayList<>(triggers.size());
+        for (var trigger : triggers) {
+            Object config = null;
+            boolean readable = false;
+            try {
+                config = com.google.gson.JsonParser.parseString(
+                        github.gtouming.itemsync.sync.trigger.TriggerConfigCodec.encode(
+                                github.gtouming.itemsync.sync.trigger.TriggerConfigCodec.decode(
+                                        trigger.configJson())));
+                readable = true;
+            } catch (RuntimeException unreadable) {
+                // Keep the row so a broken rule can still be deleted from the page.
+            }
+            rows.add(new RuleRow(trigger.id().value(), trigger.enabled(),
+                    trigger.type().name(), config, readable));
+        }
+        return rows;
+    }
+
+    /**
+     * Deletes one group: its metadata, its trust pins and its configuration entry. The
+     * caller must have stopped the sync service first, because deleting the metadata while a
+     * group runtime is writing it would race that runtime.
+     */
+    synchronized Reply removeGroup(String presented, String id, android.content.Context context) {
+        if (!isAuthorized(presented)) return new Reply(401);
+        AndroidGroup group = find(id);
+        if (group == null) return new Reply(404);
+        if (SyncForegroundService.isRunning()) return new Reply(409);
+        try (var store = new AndroidSqliteMetadataStore(context,
+                SyncForegroundService.METADATA_DATABASE)) {
+            github.gtouming.itemsync.store.metadata.GroupDataReset.delete(store, group.id());
+        } catch (RuntimeException failed) {
+            android.util.Log.w("ItemSyncManagement", "Unable to clear a group's metadata", failed);
+            return new Reply(500);
+        }
+        try {
+            config.removeGroup(group.id());
+            List<GroupId> remaining = new ArrayList<>();
+            for (AndroidGroup existing : config.groups()) remaining.add(existing.id());
+            // A deleted group must not leave trust behind for a later re-add.
+            new AndroidTrustStore(context).retainOnly(remaining);
+        } catch (IllegalArgumentException invalid) {
+            return new Reply(404);
+        } catch (IOException | IllegalStateException failed) {
+            android.util.Log.w("ItemSyncManagement", "Unable to remove a group", failed);
+            return new Reply(500);
+        }
+        return new Reply(204);
+    }
+
+    private AndroidGroup find(String id) {
+        if (id == null || !id.matches("[a-z0-9]{8}")) return null;
+        return config.groups().stream().filter(g -> g.id().value().equals(id)).findFirst().orElse(null);
+    }
+
+    record Flip(String group, boolean enabled, boolean appliesOnRestart) {}
+
     // Only the native directory picker may supply this file, never the page.
     synchronized Reply selectRoot(String presented, File candidate) throws IOException {
         if (!isAuthorized(presented)) return new Reply(401);

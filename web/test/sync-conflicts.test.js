@@ -34,6 +34,20 @@ test('the sync routes map every failure status to an outcome the page acts on', 
   await assert.rejects(runSync(reply(200, 'not json'), 'work2026'), { code: 'unavailable' });
 });
 
+test('a platform that only starts the run answers 202 and is reported as accepted', async () => {
+  // Android stops at "the request was taken"; it has no run result to report.
+  await assert.rejects(runSync(reply(202, ''), 'work2026'), { code: 'accepted' });
+  const control = syncControl({ sync: async () => { throw Object.assign(new Error(), { code: 'accepted' }); }, now: () => 5 });
+  const outcome = await control.run('group', 'work2026');
+  assert.equal(outcome.outcome, 'done');
+  assert.equal(outcome.accepted, true);
+  assert.equal(control.error.value, null);
+  assert.equal(control.result.value.accepted, true);
+  assert.match(control.result.value.text, /已请求同步/);
+  // It must never look like a completed run with zero counts.
+  assert.notEqual(control.result.value.text, syncSummary([]));
+});
+
 test('a counter list is only accepted when every count is a whole number', () => {
   assert.deepEqual(syncCounters([]), []);
   assert.deepEqual(syncCounters([{ pulled: 0, deleted: 0, conflicts: 0, pendingPush: 0 }]),

@@ -122,7 +122,7 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, R
   return { live: false, groups, scenario, group, pageState, blocked, form, name, groupId, error, select, refresh, changeScenario, enter, begin, add,
     trustBusy: trust.busy, trustError: trust.error, toggleTrust: trust.toggle, trustSummary,
     // The preview has no server, so every platform reports a writable trust switch.
-    trustUnsupported: false,
+    conflictSupported: true,
     // The preview simulates these routes in memory, so the surfaces are all present.
     serverTools: true,
     syncBusy: sync.busy, requestSync, requestSyncAll,

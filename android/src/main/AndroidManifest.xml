@@ -28,9 +28,6 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".MainActivity" android:exported="false"
-            android:windowSoftInputMode="adjustResize" />
-
         <service
             android:name=".SyncForegroundService"
             android:exported="false"

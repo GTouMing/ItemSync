@@ -276,9 +276,10 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
     remove: group => deleteGroup(api, group),
     onExpired: () => hide('locked')
   });
-  // The Android bridge serves neither the sync, conflict nor removal routes, so the group
-  // surface says so once instead of letting each control fail as "not found".
-  const serverTools = !android;
+  // Both bridges serve sync, removal and rules now. Only conflicts and history are desktop
+  // only, because the Android service runs neither a conflict resolver nor a version history.
+  const serverTools = true;
+  const conflictSupported = !android;
 
   function askRemoval() {
     if (!serverTools || !previous) return;
@@ -289,12 +290,12 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
     const group = previous;
     const { outcome } = await sync.run('group', group);
     // A run rewrites the conflicts of the group it synced, so that list is re-read.
-    if (outcome === 'done' && previous === group) conflicts.select(group);
+    if (outcome === 'done' && previous === group && conflictSupported) conflicts.select(group);
   }
   async function requestSyncAll() {
     if (!serverTools) return;
     const { outcome } = await sync.run('all');
-    if (outcome === 'done' && previous) conflicts.select(previous);
+    if (outcome === 'done' && previous && conflictSupported) conflicts.select(previous);
   }
   async function retryRemoval() {
     if (!serverTools || !previous) return;
@@ -374,7 +375,7 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
     if (android && id && !previous && !form.value) groupListScroll = window.scrollY;
     begin(''); deleted.value = false; previous = id; trust.clear(); conflictHit.clear(); sync.clearGroup(); removal.reset();
     const result = page.select(id);
-    conflicts.select(serverTools ? id : null);
+    conflicts.select(conflictSupported ? id : null);
     if (android && id) nextTick(() => { if (previous === id) window.scrollTo(0, 0); });
     if (android && !id) restoreGroupList();
     return result;
@@ -421,23 +422,11 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
   onUnmounted(() => { workers?.removeEventListener('message', donate); document.removeEventListener('visibilitychange', visible);
     window.removeEventListener('blur', blur); window.removeEventListener('focus', focus);
     window.removeEventListener('pagehide', leave); window.removeEventListener('pageshow', restored); leave(); androidPort?.close(); });
-  async function openLegacy() {
-    try {
-      const result = await api('/legacy');
-      if (result.status === 401) hide('locked');
-      else if (!result.ok) throw result;
-    } catch (cause) { error.value = failure('打开旧版管理工具', cause); }
-  }
-  return { live: true, android, openLegacy, form, name, groupId, root, editing, begin, pick, add, scenario, password, error, busy, enter, retry, select, refresh, groups, pageState, deleted,
+  return { live: true, android, form, name, groupId, root, editing, begin, pick, add, scenario, password, error, busy, enter, retry, select, refresh, groups, pageState, deleted,
     nameField, renameButton, openRename, closeEditor, rename,
     settingsOpen, toggleSettings, autostart, autostartBusy, autostartError, loadAutostart, changeAutostart,
     trustBusy: trust.busy, trustError: trust.error, toggleTrust: trust.toggle, trustSummary,
-    // The Android management bridge only serves /devices/{group}; the desktop route is the one
-    // that accepts a trust write. Say so instead of letting every toggle fail as "not found".
-    trustUnsupported: android,
-    // The same bridge serves no sync, conflict or removal route at all, so those surfaces are
-    // absent there rather than present and broken.
-    serverTools,
+    conflictSupported, serverTools,
     syncBusy: sync.busy, requestSync, requestSyncAll,
     groupSync: computed(() => sync.result.value?.scope === 'group' ? sync.result.value : null),
     allSync: computed(() => sync.result.value?.scope === 'all' ? sync.result.value : null),

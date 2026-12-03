@@ -52,6 +52,9 @@ export async function runSync(api, group) {
   // A group with a pending removal refuses to run, and so does a body the route will not parse.
   if (response.status === 409) throw coded('removing');
   if (response.status === 400 || response.status === 415) throw coded('rejected');
+  // A platform that starts the run and cannot wait for it answers 202 with no counters.
+  // That is an accepted request, not a result: report it as such rather than as zero counts.
+  if (response.status === 202) throw coded('accepted');
   if (!response.ok) throw coded('unavailable');
   let payload;
   try { payload = await response.json(); } catch { throw malformed(); }
@@ -65,6 +68,9 @@ const refused = {
   rejected: '本机服务未接受这次同步请求。',
   unavailable: '未能确认同步结果，请刷新设备列表确认实际状态。'
 };
+
+/** The wording for a run this platform accepted but cannot report counters for. */
+export const acceptedText = '已请求同步，本平台不返回本次同步的计数。';
 
 /**
  * One manual sync for the whole page: the run being in flight is remembered so a second button
@@ -86,6 +92,11 @@ export function syncControl({ sync, now = Date.now }) {
       result.value = { scope, list, text: syncSummary(list), at: now() };
       return { outcome: 'done', list };
     } catch (cause) {
+      // An accepted run is not a failure and not a result: say the request was taken.
+      if (cause?.code === 'accepted') {
+        result.value = { scope, list: [], text: acceptedText, at: now(), accepted: true };
+        return { outcome: 'done', accepted: true };
+      }
       // A refusal is reported where its own button is, so it never looks like the other scope's.
       error.value = { scope, text: refused[cause?.code] ?? refused.unavailable };
       return { outcome: cause?.code === 'locked' ? 'locked' : 'failed' };

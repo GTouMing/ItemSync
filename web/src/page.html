@@ -22,7 +22,6 @@
       <p v-else-if="allSync" class="result" role="status">{{ allSync.text }}<small>{{ time(allSync.at) }}</small></p>
     </div>
     <div class="actions"><button :disabled="live && editing" @click="begin('create')"><Plus/>创建组</button><button :disabled="live && editing" @click="begin('join')"><LogIn/>加入组</button></div>
-    <div v-if="live && android" class="local-settings"><button type="button" @click="openLegacy"><Settings aria-hidden="true"/>旧版管理工具</button><p v-if="!form && error" role="alert">{{ error }}</p></div>
     <div v-if="live && !android" class="local-settings">
       <button type="button" :aria-expanded="settingsOpen" aria-controls="local-settings" @click="toggleSettings"><Settings aria-hidden="true"/>本机设置</button>
       <section v-if="settingsOpen" id="local-settings" aria-label="本机设置" :aria-busy="autostartBusy">
@@ -65,11 +64,11 @@
       <table v-if="pageState.rows.length" aria-label="设备在线与信任状态" :aria-busy="trustBusy !== null"><thead><tr><th>设备</th><th>在线状态</th><th>本机信任</th><th>对方是否信任本机</th><th>双方信任状态</th></tr></thead><tbody>
         <tr v-for="d in pageState.rows" :key="d.id"><th scope="row"><div class="identity"><component :is="{ desktop: 'Monitor', phone: 'Smartphone', laptop: 'Laptop' }[d.type]"/><span>{{ d.name }}<small>{{ d.id }}</small></span></div></th>
         <td><span class="mobile-label">在线状态</span><span :class="{online:group.enabled && d.online && pageState.phase==='ready'}">{{ !group.enabled ? '未检测（组已停用）' : d.online ? '在线' : '离线' }}</span></td>
-        <td><span class="mobile-label">本机是否信任对方</span><span class="trustcell"><span class="setting-toggle"><input :id="'trust-' + d.id" type="checkbox" :checked="d.local" :disabled="trustBusy === d.id || trustUnsupported" @change="toggleTrust(d, $event)"><label :for="'trust-' + d.id">本机信任</label></span><span v-if="trustBusy === d.id" class="trustnote" role="status">正在保存本机信任状态…</span><span v-else-if="trustUnsupported" class="trustnote">当前平台的管理页还不能修改信任</span><span v-else-if="!d.online" class="trustnote">设备离线，只能修改本机一侧</span></span></td>
+        <td><span class="mobile-label">本机是否信任对方</span><span class="trustcell"><span class="setting-toggle"><input :id="'trust-' + d.id" type="checkbox" :checked="d.local" :disabled="trustBusy === d.id" @change="toggleTrust(d, $event)"><label :for="'trust-' + d.id">本机信任</label></span><span v-if="trustBusy === d.id" class="trustnote" role="status">正在保存本机信任状态…</span><span v-else-if="!d.online" class="trustnote">设备离线，只能修改本机一侧</span></span></td>
         <td><span class="mobile-label">对方是否信任本机</span>{{ group.enabled ? d.remote : '未知' }}</td><td><span class="mobile-label">双方信任状态</span>{{ trustSummary(d, group.enabled) }}</td></tr>
       </tbody></table><p v-if="pageState.phase === 'ready' && !pageState.rows.length">组内暂无设备</p>
       <p v-if="pageState.updated !== null" class="meta">最后成功刷新 {{ time(pageState.updated) }}</p>
-      <section v-if="serverTools" class="panel" aria-labelledby="conflicts-title" :aria-busy="conflictBusy !== null">
+      <section v-if="serverTools && conflictSupported" class="panel" aria-labelledby="conflicts-title" :aria-busy="conflictBusy !== null">
         <div class="sectionhead"><h2 id="conflicts-title">未解决的冲突</h2><span v-if="conflictState.updated !== null" class="count">{{ conflictState.rows.length }}</span></div>
         <div role="status"><p class="notice" v-if="conflictState.phase === 'stale'">冲突列表刷新失败，以下为上次结果。</p><p v-if="conflictState.phase === 'failed'">冲突列表加载失败，请重试。</p><p v-if="conflictState.phase === 'loading'">正在读取冲突列表…</p></div>
         <p v-if="conflictError" class="notice" role="alert">{{ conflictError.text }}</p>
