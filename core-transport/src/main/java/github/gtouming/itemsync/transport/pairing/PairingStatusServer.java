@@ -15,6 +15,7 @@ import github.gtouming.itemsync.transport.net.FrameHandler;
 import java.io.IOException;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Answers {@code PAIRING_STATUS} requests for every group this node enables on its one
@@ -41,14 +42,22 @@ public final class PairingStatusServer implements FrameHandler {
     public PairingStatusServer(Map<GroupId, PairingTrustProvider> trustByGroup, NodeId nodeId,
                                DeviceId deviceId, String fingerprint) {
         Objects.requireNonNull(trustByGroup, "trustByGroup");
-        if (trustByGroup.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "a pairing status server must serve at least one group");
-        }
-        this.trustByGroup = Compat.copyMap(trustByGroup);
+        this.trustByGroup = new ConcurrentHashMap<>(trustByGroup);
         this.nodeId = Objects.requireNonNull(nodeId, "nodeId");
         this.deviceId = Objects.requireNonNull(deviceId, "deviceId");
         this.fingerprint = Objects.requireNonNull(fingerprint, "fingerprint");
+    }
+
+    public void registerGroup(GroupId groupId, PairingTrustProvider trust) {
+        Objects.requireNonNull(groupId, "groupId");
+        Objects.requireNonNull(trust, "trust");
+        if (trustByGroup.putIfAbsent(groupId, trust) != null) {
+            throw new IllegalArgumentException("group is already routed: " + groupId.value());
+        }
+    }
+
+    public void unregisterGroup(GroupId groupId) {
+        trustByGroup.remove(Objects.requireNonNull(groupId, "groupId"));
     }
 
     @Override

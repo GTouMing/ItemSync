@@ -47,6 +47,20 @@ public final class GroupPinnedTrustManager extends X509ExtendedTrustManager {
         pins(groupId).add(normalize(fingerprint));
     }
 
+    public void registerGroup(GroupId groupId, Set<String> fingerprints) {
+        Objects.requireNonNull(groupId, "groupId");
+        Objects.requireNonNull(fingerprints, "fingerprints");
+        Set<String> pins = ConcurrentHashMap.newKeySet();
+        for (String fingerprint : fingerprints) pins.add(normalize(fingerprint));
+        if (expectedFingerprints.putIfAbsent(groupId, pins) != null) {
+            throw new IllegalArgumentException("group is already routed: " + groupId.value());
+        }
+    }
+
+    public void unregisterGroup(GroupId groupId) {
+        expectedFingerprints.remove(Objects.requireNonNull(groupId, "groupId"));
+    }
+
     public void revoke(GroupId groupId, String fingerprint) {
         if (fingerprint != null) {
             pins(groupId).remove(normalize(fingerprint));

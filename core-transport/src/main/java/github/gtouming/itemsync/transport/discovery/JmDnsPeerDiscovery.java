@@ -46,10 +46,12 @@ public final class JmDnsPeerDiscovery implements PeerDiscovery {
 
         @Override
         public void serviceRemoved(ServiceEvent event) {
-            DiscoveredPeer removed = known.remove(event.getInfo().getName());
-            if (removed != null) {
-                for (PeerDiscoveryListener listener : listeners) {
-                    listener.onPeerLost(removed);
+            synchronized (known) {
+                DiscoveredPeer removed = known.remove(event.getInfo().getName());
+                if (removed != null) {
+                    for (PeerDiscoveryListener listener : listeners) {
+                        listener.onPeerLost(removed);
+                    }
                 }
             }
         }
@@ -60,10 +62,12 @@ public final class JmDnsPeerDiscovery implements PeerDiscovery {
             if (peer == null) {
                 return;
             }
-            DiscoveredPeer previous = known.put(event.getInfo().getName(), peer);
-            if (!peer.equals(previous)) {
-                for (PeerDiscoveryListener listener : listeners) {
-                    listener.onPeerDiscovered(peer);
+            synchronized (known) {
+                DiscoveredPeer previous = known.put(event.getInfo().getName(), peer);
+                if (!peer.equals(previous)) {
+                    for (PeerDiscoveryListener listener : listeners) {
+                        listener.onPeerDiscovered(peer);
+                    }
                 }
             }
         }
@@ -173,7 +177,17 @@ public final class JmDnsPeerDiscovery implements PeerDiscovery {
 
     @Override
     public void addListener(PeerDiscoveryListener listener) {
-        listeners.add(Objects.requireNonNull(listener, "listener"));
+        Objects.requireNonNull(listener, "listener");
+        synchronized (known) {
+            listeners.add(listener);
+            for (DiscoveredPeer peer : known.values()) listener.onPeerDiscovered(peer);
+        }
+    }
+
+    public void removeListener(PeerDiscoveryListener listener) {
+        synchronized (known) {
+            listeners.remove(listener);
+        }
     }
 
     @Override
