@@ -29,6 +29,8 @@ test('a device trust toggle replaces the list, and a refused one puts the switch
       if (url === '/unlock') return route.fulfill({ body: 'mock-session' });
       if (request.headers()['x-itemsync-session'] !== 'mock-session') return route.fulfill({ status: 401 });
       if (url === '/groups') return route.fulfill({ json: [group] });
+      // The real desktop service serves this; the page reads it alongside the device list.
+      if (url === '/conflicts/test0001') return route.fulfill({ json: { group: 'test0001', conflicts: [] } });
       if (url === '/devices/test0001') return route.fulfill({ json: { group: 'test0001', devices } });
       if (url === '/devices/test0001/' + laptop.id + '/trust') {
         const body = request.postData();

@@ -229,17 +229,17 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
     } catch (cause) {
       if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
       if (cause.code === 'locked') { hide('locked'); throw Object.assign(new Error(), { code: 'unavailable' }); }
-      if (cause.code === 'notFound') throw Object.assign(new Error('该组已删除'), { code: 'deleted' });
+      // The conflict panel is one optional section. A missing route, an older bridge that
+      // does not serve it, or its own 404 must not be read as "the group is gone": the
+      // device list is what decides that, and clearing the group here would hide a group
+      // that still exists. Report the panel as unavailable instead.
+      if (cause.code === 'notFound') throw Object.assign(new Error(), { code: 'unavailable' });
       throw cause;
     }
   }, Date.now, value => {
     conflictState.value = value;
     // A fresh conflict list answers whatever the last refusal was about.
     if (value.phase === 'ready') conflictHit.clear();
-    if (value.phase === 'deleted') {
-      groups.value = groups.value.filter(g => g.id !== value.group);
-      previous = null; deleted.value = true;
-    }
   }, async (group, conflictId, choice) => {
     const version = epoch;
     let rows;
