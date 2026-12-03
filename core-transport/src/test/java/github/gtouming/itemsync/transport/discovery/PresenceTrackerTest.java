@@ -50,6 +50,22 @@ class PresenceTrackerTest {
         assertEquals(List.of(new PresenceTracker.Presence(remaining, T0)), other.online());
     }
 
+    /**
+     * A group added after discovery started must still see peers that were found earlier:
+     * JmDNS only reports a change, so a silent peer would otherwise stay invisible forever.
+     */
+    @Test
+    void aTrackerRegisteredLateStillSeesAlreadyKnownPeers() {
+        DiscoveredPeer early = peer("node-a", "device-a", Set.of(GROUP));
+        PresenceTracker late = new PresenceTracker(GROUP, SELF, () -> T0);
+
+        // This is what JmDnsPeerDiscovery.addListener does for every already known peer.
+        late.onPeerDiscovered(early);
+
+        assertEquals(1, late.online().size());
+        assertEquals("device-a", late.online().get(0).peer().deviceId().value());
+    }
+
     @Test
     void refreshesLastSeenAndRemovesLostPeers() {
         Instant[] now = {T0};

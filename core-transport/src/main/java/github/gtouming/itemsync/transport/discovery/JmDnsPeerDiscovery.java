@@ -75,6 +75,12 @@ public final class JmDnsPeerDiscovery implements PeerDiscovery {
 
     private ServiceInfo advertised;
     private boolean started;
+    private final java.util.concurrent.ScheduledExecutorService rescanner =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "itemsync-mdns-rescan");
+                thread.setDaemon(true);
+                return thread;
+            });
 
     public JmDnsPeerDiscovery() throws IOException {
         this(null);
@@ -142,11 +148,52 @@ public final class JmDnsPeerDiscovery implements PeerDiscovery {
                 || name.contains("wsl");
     }
 
+    /**
+     * Period between re-scans. JmDNS only reports a service when it changes, so a peer that
+     * was already advertising when this process started is never announced again. Without a
+     * re-scan such a peer stays invisible until it restarts or its records expire.
+     */
+    private static final long RESCAN_MILLIS = 30_000;
+
     @Override
     public void start() {
+        if (started) {
+            return;
+        }
+        jmDns.addServiceListener(SERVICE_TYPE, serviceListener);
+        started = true;
+        // Ask for the current list once now, and keep asking: a peer that never changes would
+        // otherwise only be known from the events that happened before this process started.
+        scanNow();
+        rescanner.scheduleWithFixedDelay(this::scanNow, RESCAN_MILLIS, RESCAN_MILLIS,
+                java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * Reads the services JmDNS currently knows about and reports the ones not seen yet. This
+     * is the same path a resolved event takes, so listeners cannot tell the two apart.
+     */
+    private void scanNow() {
         if (!started) {
-            jmDns.addServiceListener(SERVICE_TYPE, serviceListener);
-            started = true;
+            return;
+        }
+        try {
+            for (ServiceInfo info : jmDns.list(SERVICE_TYPE)) {
+                DiscoveredPeer peer = toPeer(info);
+                if (peer == null) {
+                    continue;
+                }
+                synchronized (known) {
+                    DiscoveredPeer previous = known.put(info.getName(), peer);
+                    if (!peer.equals(previous)) {
+                        for (PeerDiscoveryListener listener : listeners) {
+                            listener.onPeerDiscovered(peer);
+                        }
+                    }
+                }
+            }
+        } catch (RuntimeException scanFailed) {
+            // A failed scan must not stop the next one; the listener path still runs.
         }
     }
 
@@ -192,6 +239,7 @@ public final class JmDnsPeerDiscovery implements PeerDiscovery {
 
     @Override
     public void close() {
+        rescanner.shutdownNow();
         stopAdvertising();
         if (started) {
             jmDns.removeServiceListener(SERVICE_TYPE, serviceListener);
