@@ -17,14 +17,19 @@
         android:theme="@style/Theme.ItemSync">
 
         <activity
-            android:name=".MainActivity"
+            android:name=".ManagementActivity"
             android:exported="true"
+            android:launchMode="singleTask"
+            android:enableOnBackInvokedCallback="false"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity android:name=".MainActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <service
             android:name=".SyncForegroundService"

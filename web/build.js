@@ -1,9 +1,14 @@
 import { build } from 'esbuild';
 import { compileTemplate } from 'vue/compiler-sfc';
-import { readFile, copyFile } from 'node:fs/promises';
+import { readFile, copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
-await build({
-  entryPoints: { preview: 'src/main.js', live: 'src/live.js' }, bundle: true, outdir: 'build',
+const androidOutput = process.env.ITEMSYNC_ANDROID_WEB_ASSETS;
+const outdir = androidOutput || 'build';
+
+const bundled = await build({
+  entryPoints: androidOutput ? { live: 'src/live.js' } : { preview: 'src/main.js', live: 'src/live.js' }, bundle: true, outdir,
+  write: !androidOutput,
   format: 'iife', minify: true, target: 'es2020', legalComments: 'linked',
   define: { __VUE_OPTIONS_API__: 'false', __VUE_PROD_DEVTOOLS__: 'false',
     __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false', 'process.env.NODE_ENV': '"production"' },
@@ -15,8 +20,16 @@ await build({
     });
   } }]
 });
-await copyFile('index.html', 'build/index.html');
-await copyFile('live.html', 'build/live.html');
-await copyFile('src/navigation.js', 'build/navigation.js');
-await copyFile('node_modules/@lucide/vue/LICENSE', 'build/LUCIDE-LICENSE.txt');
-await copyFile('node_modules/vue/LICENSE', 'build/VUE-LICENSE.txt');
+if (androidOutput) {
+  await mkdir(outdir, { recursive: true });
+  await Promise.all(bundled.outputFiles.map(file => writeFile(file.path, file.contents)));
+  await copyFile('android.html', join(outdir, 'android.html'));
+}
+else {
+  await copyFile('index.html', join(outdir, 'index.html'));
+  await copyFile('live.html', join(outdir, 'live.html'));
+  await copyFile('android.html', join(outdir, 'android.html'));
+  await copyFile('src/navigation.js', join(outdir, 'navigation.js'));
+}
+await copyFile('node_modules/@lucide/vue/LICENSE', join(outdir, 'LUCIDE-LICENSE.txt'));
+await copyFile('node_modules/vue/LICENSE', join(outdir, 'VUE-LICENSE.txt'));

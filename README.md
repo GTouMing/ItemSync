@@ -32,7 +32,7 @@ ItemSync 是面向 Windows 和 Android 的局域网双向文件同步项目。�
 ### 前置条件
 
 - Windows，以及 JDK 21；将 `JAVA_HOME` 指向该 JDK。桌面打包需要 JDK 自带的 `jpackage`。
-- 从源码运行或打包 Windows 应用时，还需要 Node.js 和 npm。在 `web/` 中先运行 `npm ci`；应用镜像自带网页资源，运行时不需要 Node.js 或互联网。
+- 从源码构建管理界面需要 Node.js 和 npm。构建 Windows 应用前，在 `web/` 中先运行 `npm ci`；Android 构建在缺少前端依赖时会自动安装。两端的包都自带网页资源，运行时不需要 Node.js 或互联网。
 - 使用仓库自带的 Gradle Wrapper，无需另行安装 Gradle。首次构建需要联网获取 Gradle 和依赖。
 - 配置或构建 Android 模块时，还需要 Android SDK Platform 36。SDK 路径按 Android 工具链约定在本机配置，不要提交本机路径。
 

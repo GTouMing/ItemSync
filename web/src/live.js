@@ -2,9 +2,13 @@ import { createApp, ref, shallowRef, computed, nextTick, onMounted, onUnmounted 
 import { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil } from '@lucide/vue';
 import { render } from './page.html';
 import { devicePage } from './devices.js';
+import { androidManagement } from './android-management.js';
 import './style.css';
 
 createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil }, setup() {
+  const android = document.documentElement.dataset.platform === 'android';
+  const androidPort = android ? androidManagement(window, nativeLifecycle) : null;
+  let nativeForeground = false, groupListScroll = 0;
   const scenario = ref('checking'), password = ref(''), error = ref(''), busy = ref(false);
   const groups = ref([]), pageState = shallowRef(), deleted = ref(false);
   const form = ref(''), name = ref(''), groupId = ref(''), root = ref(''), editing = ref(false);
@@ -62,6 +66,7 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
       if (current !== draft) return;
       if (r.status === 401) { hide('locked'); return; }
       if (r.status === 204) { error.value = '已取消选择目录'; return; }
+      if (android && r.status === 400) { error.value = 'ItemSync 无法直接读写该目录，请改选或新建应用专用目录'; return; }
       if (r.status === 409 || r.status === 202) { error.value = '请先关闭已打开的目录选择器，再重新选择'; return; }
       if (!r.ok) throw r;
       const path = await r.text(); if (current === draft) root.value = path;
@@ -81,12 +86,12 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
       }
       const id = await r.text(); if (current !== draft) return;
       begin(''); previous = id; deleted.value = false;
-      if (!document.hidden && document.hasFocus()) await retry();
+      if (android ? nativeForeground : !document.hidden && document.hasFocus()) await retry();
     } catch { if (current === draft) error.value = '未收到保存结果，请先重新读取组列表，勿重复提交'; }
     finally { if (current === draft) editing.value = false; }
   }
   let token = '', epoch = 0, previous = null, timer;
-  const workers = navigator.serviceWorker, tab = crypto.randomUUID();
+  const workers = android ? undefined : navigator.serviceWorker, tab = android ? null : crypto.randomUUID();
   let departed = false;
   function donate(event) {
     if (event.source === workers.controller && event.data === 'management-donor')
@@ -101,8 +106,8 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
       controller.postMessage({ type: 'management-arrival', tab: oldTab }, [port2]);
     });
   }
-  const release = key => fetch('/release', { method: 'POST', credentials: 'omit',
-    headers: { 'X-ItemSync-Session': key }, keepalive: true }).catch(() => {});
+  const release = key => (android ? androidPort.request('/release', key) : fetch('/release', { method: 'POST', credentials: 'omit',
+    headers: { 'X-ItemSync-Session': key }, keepalive: true })).catch(() => {});
   async function start() {
     const oldTab = performance.getEntriesByType('navigation')[0]?.type === 'reload' ? history.state?.itemSyncTab : null;
     history.replaceState({ itemSyncTab: tab }, '');
@@ -131,7 +136,7 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
     if (cause instanceof SyntaxError) return `${stage}：本机服务返回的数据格式异常`;
     return `${stage}：浏览器未能完成请求`;
   }
-  const api = (path, body) => fetch(path, { method: 'POST', cache: 'no-store', credentials: 'omit',
+  const api = (path, body) => android ? androidPort.request(path, token, body) : fetch(path, { method: 'POST', cache: 'no-store', credentials: 'omit',
     headers: token ? { 'X-ItemSync-Session': token } : {}, body, signal: AbortSignal.timeout(12000) });
   function toggleSettings() {
     settingsOpen.value = !settingsOpen.value;
@@ -200,7 +205,7 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
   function hide(reason) {
     ++epoch; groups.value = []; scenario.value = reason; password.value = ''; busy.value = false;
     settingsOpen.value = false; autostart.value = null; autostartBusy.value = false; autostartError.value = '';
-    if (reason === 'locked') { begin(''); token = ''; previous = null; deleted.value = false; page.clear(); }
+    if (reason === 'locked') { begin(''); token = ''; previous = null; groupListScroll = 0; deleted.value = false; page.clear(); }
     else { if (form.value === 'rename') begin(''); page.conceal(); }
   }
   async function retry() {
@@ -218,6 +223,7 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
       groups.value = list; scenario.value = 'normal';
       if (list.some(g => g.id === previous)) await page.select(previous);
       else if (previous) { previous = null; deleted.value = true; page.clear(); }
+      if (android && !previous && !form.value) restoreGroupList();
     } catch (cause) { if (version === epoch) { hide('uncertain'); error.value = failure(stage, cause); } }
     finally { if (version === epoch) busy.value = false; }
   }
@@ -236,11 +242,35 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
     } catch (cause) { if (version === epoch) { hide('uncertain'); error.value = failure(stage, cause); } }
     finally { if (version === epoch) busy.value = false; }
   }
-  function select(id) { begin(''); deleted.value = false; previous = id; return page.select(id); }
+  function restoreGroupList() {
+    nextTick(() => { if (scenario.value === 'normal' && !previous && !form.value) window.scrollTo(0, groupListScroll); });
+  }
+  function select(id) {
+    if (android && id && !previous && !form.value) groupListScroll = window.scrollY;
+    begin(''); deleted.value = false; previous = id;
+    const result = page.select(id);
+    if (android && id) nextTick(() => { if (previous === id) window.scrollTo(0, 0); });
+    if (android && !id) restoreGroupList();
+    return result;
+  }
   function refresh() { if (!form.value && scenario.value === 'normal' && previous && page.state.phase !== 'loading') return page.select(previous); }
   function visible() {
     clearInterval(timer); hide(document.hidden && picking ? 'picking' : 'checking');
     if (!document.hidden) { retry(); timer = setInterval(refresh, 15000); }
+  }
+  function nativeLifecycle(event) {
+    if (departed) return;
+    if (event === 'back') {
+      if (editing.value) return;
+      if (scenario.value === 'normal' && (form.value || previous)) select(null);
+      else api('/page/close').catch(() => {});
+      return;
+    }
+    clearInterval(timer);
+    if (event === 'locked') { hide('locked'); return; }
+    nativeForeground = event === 'foreground';
+    hide(picking ? 'picking' : 'checking');
+    if (nativeForeground) { retry(); timer = setInterval(refresh, 15000); }
   }
   function blur() { if (token) { clearInterval(timer); hide(picking ? 'picking' : 'checking'); } }
   function focus() { if (token && !departed && !document.hidden) visible(); }
@@ -252,13 +282,21 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
   function restored(event) { if (event.persisted) { departed = false; visible(); } }
   onMounted(async () => {
     window.addEventListener('pagehide', leave); window.addEventListener('pageshow', restored);
+    if (android) return;
     window.addEventListener('blur', blur); window.addEventListener('focus', focus);
     await start(); document.addEventListener('visibilitychange', visible);
   });
   onUnmounted(() => { workers?.removeEventListener('message', donate); document.removeEventListener('visibilitychange', visible);
     window.removeEventListener('blur', blur); window.removeEventListener('focus', focus);
-    window.removeEventListener('pagehide', leave); window.removeEventListener('pageshow', restored); leave(); });
-  return { live: true, form, name, groupId, root, editing, begin, pick, add, scenario, password, error, busy, enter, retry, select, refresh, groups, pageState, deleted,
+    window.removeEventListener('pagehide', leave); window.removeEventListener('pageshow', restored); leave(); androidPort?.close(); });
+  async function openLegacy() {
+    try {
+      const result = await api('/legacy');
+      if (result.status === 401) hide('locked');
+      else if (!result.ok) throw result;
+    } catch (cause) { error.value = failure('打开旧版管理工具', cause); }
+  }
+  return { live: true, android, openLegacy, form, name, groupId, root, editing, begin, pick, add, scenario, password, error, busy, enter, retry, select, refresh, groups, pageState, deleted,
     nameField, renameButton, openRename, closeEditor, rename,
     settingsOpen, toggleSettings, autostart, autostartBusy, autostartError, loadAutostart, changeAutostart,
     blocked: computed(() => scenario.value !== 'normal'), group: computed(() => groups.value.find(g => g.id === pageState.value.group)),

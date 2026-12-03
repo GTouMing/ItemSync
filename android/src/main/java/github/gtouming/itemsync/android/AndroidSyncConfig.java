@@ -41,8 +41,8 @@ public final class AndroidSyncConfig {
         return !prefs.getString("local-password", "").isEmpty();
     }
 
-    public void setLocalPasswordHash(String hash) {
-        prefs.edit().putString("local-password", hash).commit();
+    public boolean setLocalPasswordHash(String hash) {
+        return prefs.edit().putString("local-password", hash).commit();
     }
 
     public boolean verifyLocalPassword(char[] password) {
@@ -234,7 +234,9 @@ public final class AndroidSyncConfig {
         editor.putInt("port", port);
         editor.putInt("interval", intervalSeconds);
         editor.putBoolean("configured", true);
-        editor.commit();
+        if (!editor.commit()) {
+            throw new IllegalStateException("Cannot persist sync group configuration");
+        }
     }
 
     public void addGroup(AndroidGroup group) {
