@@ -326,6 +326,68 @@ class ManagementHttpTest {
         } finally { java.util.Arrays.fill(key, '\0'); }
     }
 
+    @Test void statusAndEnabledRoutesReportTheGroupWithoutClaimingALiveChange() throws Exception {
+        Path data = temp.resolve("data");
+        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var root = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
+        var choice = new java.util.concurrent.atomic.AtomicReference<>(root);
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(data), service,
+                     () -> java.util.concurrent.CompletableFuture.completedFuture(choice.get()))) {
+            var setup = post(http, "/setup", UUID.randomUUID().toString(), null);
+            assertEquals(200, setup.statusCode());
+            String session = setup.body();
+            assertEquals(202, post(http, "/root/pick", "", session).statusCode());
+            var create = post(http, "/groups/create", "Archive", session);
+            assertEquals(200, create.statusCode());
+            GroupId group = GroupId.parse(create.body());
+
+            assertEquals(401, post(http, "/status", "", null).statusCode());
+            assertEquals(401, post(http, "/status/" + group.value(), "", null).statusCode());
+            assertEquals(404, post(http, "/status/missing1", "", session).statusCode());
+
+            var status = post(http, "/status/" + group.value(), "", session);
+            assertEquals(200, status.statusCode());
+            var body = JsonParser.parseString(status.body()).getAsJsonObject();
+            assertEquals(group.value(), body.get("group").getAsString());
+            assertTrue(body.get("running").getAsBoolean());
+            assertEquals(root.toString(), body.get("root").getAsString());
+            assertTrue(body.get("fingerprint").getAsString().length() > 0);
+
+            // The installation-wide status has no group but still reports the node.
+            var overall = post(http, "/status", "", session);
+            assertEquals(200, overall.statusCode());
+            assertTrue(JsonParser.parseString(overall.body()).getAsJsonObject()
+                    .get("fingerprint").getAsString().length() > 0);
+
+            String enabledPath = "/groups/" + group.value() + "/enabled";
+            assertEquals(401, post(http, enabledPath, "false", null).statusCode());
+            assertEquals(400, post(http, enabledPath, "no", session).statusCode());
+            assertEquals(404, post(http, "/groups/missing1/enabled", "false", session).statusCode());
+
+            var disabled = post(http, enabledPath, "false", session);
+            assertEquals(200, disabled.statusCode());
+            var disabledBody = JsonParser.parseString(disabled.body()).getAsJsonObject();
+            assertFalse(disabledBody.get("enabled").getAsBoolean());
+            // The flag is persisted but the change is not live, and the reply says so.
+            assertTrue(disabledBody.get("appliesOnRestart").getAsBoolean());
+            assertFalse(DesktopConfig.load(data).groups().get(0).enabled());
+
+            // Disabling only takes effect on the next start, so this session keeps serving
+            // the group. The status must show both facts rather than pretend it stopped.
+            var stillServing = post(http, "/status/" + group.value(), "", session);
+            assertEquals(200, stillServing.statusCode());
+            var stillBody = JsonParser.parseString(stillServing.body()).getAsJsonObject();
+            assertTrue(stillBody.get("running").getAsBoolean());
+            assertFalse(DesktopConfig.load(data).groups().get(0).enabled());
+
+            // Re-enabling persists too, so a later start mounts it again.
+            var reenabled = post(http, enabledPath, "true", session);
+            assertEquals(200, reenabled.statusCode());
+            assertTrue(DesktopConfig.load(data).groups().get(0).enabled());
+        }
+    }
+
     @Test void historyAndRuleRoutesServeOnlyTheNamedGroup() throws Exception {
         Path data = temp.resolve("data");
         var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));

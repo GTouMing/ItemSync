@@ -9,12 +9,14 @@ import github.gtouming.itemsync.domain.identity.DeviceId;
 import github.gtouming.itemsync.domain.identity.GroupId;
 import github.gtouming.itemsync.domain.identity.ItemId;
 import github.gtouming.itemsync.domain.identity.TriggerId;
+import github.gtouming.itemsync.domain.model.SyncRun;
 import github.gtouming.itemsync.domain.model.Trigger;
 import github.gtouming.itemsync.sync.state.ConflictResolver;
 import github.gtouming.itemsync.sync.engine.SyncRunResult;
 import github.gtouming.itemsync.sync.engine.group.GroupRuntime;
 import github.gtouming.itemsync.sync.trigger.TriggerConfig;
 import github.gtouming.itemsync.sync.trigger.TriggerConfigCodec;
+import github.gtouming.itemsync.platform.desktop.DesktopConfig;
 import github.gtouming.itemsync.platform.desktop.DesktopSecurity;
 import github.gtouming.itemsync.platform.desktop.DesktopGroup;
 import java.io.IOException;
@@ -126,6 +128,8 @@ final class ManagementHttp implements AutoCloseable {
                 editGroup(ex, path, token); return;
             } else if (path.matches("/groups/[a-z0-9]{8}/rename")) {
                 renameGroup(ex, GroupId.parse(path.substring(8, 16)), token); return;
+            } else if (path.matches("/groups/[a-z0-9]{8}/enabled")) {
+                setGroupEnabled(ex, GroupId.parse(path.substring(8, 16)), token); return;
             } else if (path.matches("/groups/[a-z0-9]{8}/removal")) {
                 removal(ex, GroupId.parse(path.substring(8, 16)), token); return;
             } else if (path.matches("/groups/[a-z0-9]{8}/delete")) {
@@ -141,6 +145,26 @@ final class ManagementHttp implements AutoCloseable {
                 syncAll(ex, token); return;
             } else if (path.equals("/groups")) {
                 result = service.groups().stream().map(g -> Map.of("id", g.id().value(), "name", g.name(), "enabled", g.enabled())).toList();
+            } else if (path.equals("/status")) {
+                result = describeStatus(service.status(), !service.groupRuntimes().isEmpty());
+            } else if (path.matches("/status/[a-z0-9]{8}")) {
+                GroupId group = GroupId.parse(path.substring(8));
+                if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+                boolean served = service.groupRuntimes().containsKey(group);
+                try {
+                    result = describeStatus(service.status(group), served);
+                } catch (IllegalArgumentException notRunning) {
+                    // A disabled group is configured but not served; report the config only.
+                    var configured = service.groups().stream()
+                            .filter(g -> g.id().equals(group)).findFirst().orElseThrow();
+                    Map<String, Object> idle = new LinkedHashMap<>();
+                    idle.put("group", group.value());
+                    idle.put("name", configured.name());
+                    idle.put("root", configured.root().toString());
+                    idle.put("enabled", configured.enabled());
+                    idle.put("running", false);
+                    result = idle;
+                }
             } else if (path.matches("/history/[a-z0-9]{8}")) {
                 GroupId group = GroupId.parse(path.substring(9));
                 if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
@@ -251,6 +275,72 @@ final class ManagementHttp implements AutoCloseable {
         } catch (CharacterCodingException invalid) {
             return null;
         }
+    }
+
+    /** One group's status as plain values; the record holds a Path and a run record. */
+    private static Map<String, Object> describeStatus(DesktopService.Status status,
+                                                      boolean running) {
+        Map<String, Object> row = new HashMap<>();
+        row.put("running", running);
+        row.put("group", status.groupId() == null ? null : status.groupId().value());
+        row.put("nodeId", status.nodeId().value());
+        row.put("fingerprint", status.fingerprint());
+        row.put("port", status.port());
+        row.put("root", status.root() == null ? null : status.root().toString());
+        row.put("openConflicts", status.openConflicts());
+        row.put("trustWarning", status.trustWarning());
+        row.put("lastError", status.lastError() == null ? null
+                : status.lastError().getClass().getSimpleName());
+        SyncRun run = status.lastRun();
+        if (run == null) {
+            row.put("lastRun", null);
+        } else {
+            Map<String, Object> lastRun = new HashMap<>();
+            lastRun.put("startedAt", run.startedAt().toString());
+            lastRun.put("endedAt", run.endedAt() == null ? null : run.endedAt().toString());
+            lastRun.put("state", run.state().name());
+            lastRun.put("stats", run.statsJson());
+            lastRun.put("errorCode", run.errorCode() == null ? null : run.errorCode().name());
+            row.put("lastRun", lastRun);
+        }
+        return row;
+    }
+
+    /**
+     * Enables or disables one group. The flag is persisted and takes effect on the next
+     * start, matching how the group is mounted; the reply says so instead of implying the
+     * change is live.
+     */
+    private void setGroupEnabled(HttpExchange ex, GroupId group, String token) throws IOException {
+        if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+        if (!"text/plain;charset=UTF-8".equalsIgnoreCase(
+                ex.getRequestHeaders().getFirst("Content-Type"))) { status(ex, 415); return; }
+        String body = new String(ex.getRequestBody().readNBytes(6), StandardCharsets.US_ASCII);
+        if (!body.equals("true") && !body.equals("false")) { status(ex, 400); return; }
+        boolean enabled = body.equals("true");
+        try {
+            synchronized (sessions) {
+                if (!valid(token)) { status(ex, 401); return; }
+                service.changeConfig(current -> {
+                    DesktopConfig changed = current.setGroupEnabled(group, enabled);
+                    changed.save();
+                    return changed;
+                });
+            }
+        } catch (IllegalArgumentException unknown) {
+            status(ex, 404); return;
+        } catch (IOException failure) {
+            System.getLogger(ManagementHttp.class.getName()).log(System.Logger.Level.WARNING,
+                    "Changing the enabled flag failed: {0}",
+                    failure.getClass().getSimpleName());
+            status(ex, 500); return;
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("group", group.value());
+        result.put("enabled", enabled);
+        result.put("appliesOnRestart", true);
+        send(ex, "application/json", json.toJson(result).getBytes(StandardCharsets.UTF_8));
     }
 
     /**
