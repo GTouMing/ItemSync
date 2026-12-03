@@ -326,6 +326,133 @@ class ManagementHttpTest {
         } finally { java.util.Arrays.fill(key, '\0'); }
     }
 
+    @Test void deletingOneGroupLeavesTheOthersAndClearsOnlyItsOwnMetadata() throws Exception {
+        Path data = temp.resolve("data");
+        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var archiveRoot = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
+        var workRoot = java.nio.file.Files.createDirectory(temp.resolve("work")).toRealPath();
+        var choice = new java.util.concurrent.atomic.AtomicReference<>(archiveRoot);
+        String password = UUID.randomUUID().toString();
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(data), service,
+                     () -> java.util.concurrent.CompletableFuture.completedFuture(choice.get()))) {
+            var setup = post(http, "/setup", password, null);
+            assertEquals(200, setup.statusCode());
+            String session = setup.body();
+            assertEquals(202, post(http, "/root/pick", "", session).statusCode());
+            var archive = post(http, "/groups/create", "Archive", session);
+            assertEquals(200, archive.statusCode());
+            GroupId groupA = GroupId.parse(archive.body());
+            choice.set(workRoot);
+            assertEquals(202, post(http, "/root/pick", "", session).statusCode());
+            GroupId groupB = GroupId.random();
+            assertEquals(200, post(http, "/groups/join/" + groupB.value(), "Work", session).statusCode());
+
+            service.storeManagementDevice(groupA, "device-a", "%064x".formatted(1L));
+            service.storeManagementDevice(groupB, "device-b", "%064x".formatted(2L));
+
+            String removal = "/groups/" + groupA.value() + "/removal";
+            String delete = "/groups/" + groupA.value() + "/delete";
+            assertEquals(401, post(http, removal, "request", null).statusCode());
+            assertEquals(401, post(http, delete, "", null).statusCode());
+            assertEquals(404, post(http, "/groups/missing1/removal", "request", session).statusCode());
+            assertEquals(404, post(http, "/groups/missing1/delete", "", session).statusCode());
+
+            // Never asked for the removal state: deleting a live group must be refused.
+            assertEquals(409, post(http, delete, "", session).statusCode());
+
+            var freeze = post(http, removal, "request", session);
+            assertEquals(200, freeze.statusCode());
+            assertEquals("READY", JsonParser.parseString(freeze.body()).getAsJsonObject()
+                    .get("state").getAsString());
+            // Freezing stops new runs of that group.
+            assertThrows(java.io.IOException.class, () -> service.syncNow(groupA));
+
+            // Cancelling restores the group.
+            assertEquals("NONE", JsonParser.parseString(post(http, removal, "cancel", session).body())
+                    .getAsJsonObject().get("state").getAsString());
+            service.syncNow(groupA);
+
+            assertEquals("READY", JsonParser.parseString(post(http, removal, "request", session).body())
+                    .getAsJsonObject().get("state").getAsString());
+            assertEquals(204, post(http, delete, "", session).statusCode());
+
+            var groups = JsonParser.parseString(post(http, "/groups", "", session).body()).getAsJsonArray();
+            assertEquals(1, groups.size());
+            assertEquals(groupB.value(), groups.get(0).getAsJsonObject().get("id").getAsString());
+            var persisted = desktopGroups(data);
+            assertEquals(1, persisted.size());
+            assertEquals(groupB, persisted.get(0).id());
+            assertTrue(service.groupRuntimes().containsKey(groupB));
+            assertFalse(service.groupRuntimes().containsKey(groupA));
+            // The surviving group keeps its own device row; the deleted one lost its metadata.
+            assertEquals(200, post(http, "/devices/" + groupB.value(), "", session).statusCode());
+            assertEquals(1, JsonParser.parseString(post(http, "/devices/" + groupB.value(), "", session)
+                    .body()).getAsJsonObject().getAsJsonArray("devices").size());
+            assertEquals(404, post(http, "/devices/" + groupA.value(), "", session).statusCode());
+            assertFalse(service.isTrustedForTest(groupA, "%064x".formatted(1L)));
+            // The sync root of the deleted group keeps its files.
+            assertTrue(java.nio.file.Files.isDirectory(archiveRoot));
+        }
+    }
+
+    private static List<DesktopGroup> desktopGroups(Path data) throws Exception {
+        return DesktopConfig.load(data).groups();
+    }
+
+    @Test void trustRouteTogglesOnlyTheNamedDeviceAndRefusesAnUnknownOne() throws Exception {
+        Path data = temp.resolve("data");
+        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var root = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
+        var choice = new java.util.concurrent.atomic.AtomicReference<>(root);
+        String fingerprintA = "%064x".formatted(0xabcL);
+        String fingerprintB = "%064x".formatted(0xdefL);
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(data), service,
+                     () -> java.util.concurrent.CompletableFuture.completedFuture(choice.get()))) {
+            var setup = post(http, "/setup", UUID.randomUUID().toString(), null);
+            assertEquals(200, setup.statusCode());
+            String session = setup.body();
+            assertEquals(202, post(http, "/root/pick", "", session).statusCode());
+            var create = post(http, "/groups/create", "Archive", session);
+            assertEquals(200, create.statusCode());
+            GroupId group = GroupId.parse(create.body());
+
+            // Two known devices of this group, each pinned to its own certificate.
+            service.storeManagementDevice(group, "device-a", fingerprintA);
+            service.storeManagementDevice(group, "device-b", fingerprintB);
+
+            String trustA = "/devices/" + group.value() + "/device-a/trust";
+            String trustB = "/devices/" + group.value() + "/device-b/trust";
+            assertEquals(401, post(http, trustA, "true", null).statusCode());
+            assertEquals(400, post(http, trustA, "yes", session).statusCode());
+
+            var granted = post(http, trustA, "true", session);
+            assertEquals(200, granted.statusCode());
+            var rowA = JsonParser.parseString(granted.body()).getAsJsonObject()
+                    .getAsJsonArray("devices").get(0).getAsJsonObject();
+            assertEquals("device-a", rowA.get("id").getAsString());
+            assertTrue(rowA.get("locallyTrusted").getAsBoolean());
+            assertTrue(service.isTrustedForTest(group, fingerprintA));
+            assertFalse(service.isTrustedForTest(group, fingerprintB));
+
+            var revoked = post(http, trustA, "false", session);
+            assertEquals(200, revoked.statusCode());
+            assertFalse(service.isTrustedForTest(group, fingerprintA));
+
+            // A device that is not stored in this group cannot be toggled.
+            assertEquals(404, post(http, "/devices/" + group.value() + "/device-z/trust", "true",
+                    session).statusCode());
+            assertEquals(404, post(http, "/devices/missing1/device-a/trust", "true",
+                    session).statusCode());
+            assertFalse(service.isTrustedForTest(group, fingerprintB));
+
+            // Trusting a device does not silently grant its sibling.
+            assertEquals(200, post(http, trustB, "true", session).statusCode());
+            assertTrue(service.isTrustedForTest(group, fingerprintB));
+        }
+    }
+
     @Test void setupStorageFailureReturnsAnHttpErrorWithoutIssuingASession() throws Exception {
         var config = DesktopConfig.create(temp.resolve("data"), List.of(), 47800, "", Duration.ofSeconds(30));
         // A regular file cannot contain the password store, independent of the test user's privileges.

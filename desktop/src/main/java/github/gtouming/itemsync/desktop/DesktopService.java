@@ -20,6 +20,7 @@ import github.gtouming.itemsync.platform.desktop.NioDirectoryWatcher;
 import github.gtouming.itemsync.platform.desktop.ProcessWatcher;
 import github.gtouming.itemsync.store.blob.BlobStore;
 import github.gtouming.itemsync.store.blob.FileSystemBlobStore;
+import github.gtouming.itemsync.store.metadata.GroupDataReset;
 import github.gtouming.itemsync.store.metadata.jdbc.JdbcMetadataStore;
 import github.gtouming.itemsync.sync.apply.PathResolvers;
 import github.gtouming.itemsync.sync.apply.PhysicalPathResolver;
@@ -321,6 +322,52 @@ public final class DesktopService implements AutoCloseable {
     record DeviceRow(String id, String name, String presence, boolean locallyTrusted,
                      String remoteTrust) {}
 
+    /**
+     * Freezes new runs of one group and reports whether its current run has settled. The
+     * group keeps serving its peers until {@link #finishRemoval} closes it, so a removal that
+     * is cancelled or fails leaves the group exactly as it was.
+     */
+    public GroupRuntime.RemovalState requestManagementRemoval(GroupId groupId) {
+        GroupRuntime runtime = groupRuntimes().get(groupId);
+        return runtime == null ? GroupRuntime.RemovalState.NONE : runtime.requestRemoval();
+    }
+
+    /** Undoes a pending removal so the group accepts runs again. */
+    public void cancelManagementRemoval(GroupId groupId) {
+        GroupRuntime runtime = groupRuntimes().get(groupId);
+        if (runtime != null) runtime.cancelRemoval();
+    }
+
+    /**
+     * Closes one group and drops it from the running device and the persisted configuration.
+     * The caller must have seen {@link GroupRuntime.RemovalState#READY}; deleting while a run
+     * is in flight would fight that run for the shared metadata store.
+     */
+    synchronized void finishManagementRemoval(GroupId groupId) throws IOException {
+        if (closed) throw new IOException("the desktop service is closed");
+        GroupSession session = sessionsByGroup.get(groupId);
+        GroupRuntime runtime = groupRuntimes().get(groupId);
+        if (session == null || runtime == null) throw new IllegalArgumentException("Unknown group");
+        if (runtime.removalState() != GroupRuntime.RemovalState.READY) {
+            throw new IOException("the sync group still has a run in flight");
+        }
+        Map<GroupId, GroupSession> remaining = new LinkedHashMap<>(sessionsByGroup);
+        remaining.remove(groupId);
+        storeLock.lock();
+        try {
+            // removeGroup closes the runtime and its group scoped connections itself.
+            session.close();
+            device.removeGroup(groupId);
+            // The metadata of a deleted group must not survive into a later re-add.
+            GroupDataReset.delete(store, groupId);
+            config = config.removeGroup(groupId);
+            config.save();
+            sessionsByGroup = Collections.unmodifiableMap(remaining);
+        } finally {
+            storeLock.unlock();
+        }
+    }
+
     List<DeviceRow> managementDevices(GroupId groupId) {
         DesktopGroup group = groups().stream().filter(g -> g.id().equals(groupId)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Unknown group"));
@@ -449,6 +496,49 @@ public final class DesktopService implements AutoCloseable {
 
     public void untrustPeer(GroupId groupId, DiscoveredPeer peer) throws IOException {
         requireSession(groupId).peerTrust().untrustPeer(peer);
+    }
+
+    /**
+     * Turns this device's own trust for one known device of a group on or off. Unlike the
+     * {@link #trustPeer} overloads this works for an offline device, because the pinned
+     * fingerprint is read from the stored device row instead of an announcement.
+     */
+    public void setManagementTrust(GroupId groupId, DeviceId deviceId, boolean trusted)
+            throws IOException {
+        GroupSession session = requireSession(groupId);
+        GroupDevice known;
+        storeLock.lock();
+        try {
+            known = store.devices().find(groupId, deviceId).orElse(null);
+        } finally {
+            storeLock.unlock();
+        }
+        if (known == null) throw new IllegalArgumentException("Unknown device");
+        if (trusted) {
+            session.peerTrust().trustFingerprint(known.certFingerprint());
+        } else {
+            session.peerTrust().untrustFingerprint(known.certFingerprint());
+        }
+    }
+
+    /** Records one known device of a group without a discovery round; used by tests. */
+    void storeManagementDevice(GroupId groupId, String deviceId, String fingerprint)
+            throws IOException {
+        storeLock.lock();
+        try {
+            store.inTransaction(metadata -> {
+                metadata.devices().upsert(new GroupDevice(groupId, DeviceId.of(deviceId),
+                        deviceId, fingerprint, null, Instant.now()));
+                return null;
+            });
+        } finally {
+            storeLock.unlock();
+        }
+    }
+
+    /** Whether this device's own pin exists for a certificate of one group; used by tests. */
+    boolean isTrustedForTest(GroupId groupId, String fingerprint) {
+        return trustStore.isTrusted(groupId, fingerprint);
     }
 
     public void reconcileTrustedPeers() {

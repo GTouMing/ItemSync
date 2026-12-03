@@ -3,7 +3,9 @@ package github.gtouming.itemsync.desktop;
 import com.google.gson.Gson;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import github.gtouming.itemsync.domain.identity.DeviceId;
 import github.gtouming.itemsync.domain.identity.GroupId;
+import github.gtouming.itemsync.sync.engine.group.GroupRuntime;
 import github.gtouming.itemsync.platform.desktop.DesktopSecurity;
 import github.gtouming.itemsync.platform.desktop.DesktopGroup;
 import java.io.IOException;
@@ -112,8 +114,15 @@ final class ManagementHttp implements AutoCloseable {
                 editGroup(ex, path, token); return;
             } else if (path.matches("/groups/[a-z0-9]{8}/rename")) {
                 renameGroup(ex, GroupId.parse(path.substring(8, 16)), token); return;
+            } else if (path.matches("/groups/[a-z0-9]{8}/removal")) {
+                removal(ex, GroupId.parse(path.substring(8, 16)), token); return;
+            } else if (path.matches("/groups/[a-z0-9]{8}/delete")) {
+                deleteGroup(ex, GroupId.parse(path.substring(8, 16)), token); return;
             } else if (path.equals("/settings/autostart") || path.equals("/settings/autostart/update")) {
                 manageAutostart(ex, token, path.endsWith("/update")); return;
+            } else if (path.matches("/devices/[a-z0-9]{8}/[A-Za-z0-9-]{1,64}/trust")) {
+                String[] parts = path.split("/");
+                trustDevice(ex, GroupId.parse(parts[2]), parts[3], token); return;
             } else if (path.equals("/groups")) {
                 result = service.groups().stream().map(g -> Map.of("id", g.id().value(), "name", g.name(), "enabled", g.enabled())).toList();
             } else if (path.matches("/devices/[a-z0-9]{8}")) {
@@ -174,6 +183,80 @@ final class ManagementHttp implements AutoCloseable {
         } catch (CharacterCodingException invalid) {
             return null;
         }
+    }
+
+    /**
+     * Freezes new runs of one group. The reply tells the page whether it may delete now,
+     * must wait for the current run, or must not delete because that run failed.
+     */
+    private void removal(HttpExchange ex, GroupId group, String token) throws IOException {
+        if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+        if (!"text/plain;charset=UTF-8".equalsIgnoreCase(
+                ex.getRequestHeaders().getFirst("Content-Type"))) { status(ex, 415); return; }
+        String body = new String(ex.getRequestBody().readNBytes(9), StandardCharsets.US_ASCII);
+        if (!body.equals("request") && !body.equals("cancel")) { status(ex, 400); return; }
+        GroupRuntime.RemovalState state;
+        synchronized (sessions) {
+            if (!valid(token)) { status(ex, 401); return; }
+            if (body.equals("cancel")) {
+                service.cancelManagementRemoval(group);
+                state = GroupRuntime.RemovalState.NONE;
+            } else {
+                state = service.requestManagementRemoval(group);
+            }
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        send(ex, "application/json", json.toJson(Map.of("state", state.name()))
+                .getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Deletes one group. Refused unless the caller already saw {@code READY}, so a page that
+     * never polled the removal state cannot destroy a group mid-run.
+     */
+    private void deleteGroup(HttpExchange ex, GroupId group, String token) throws IOException {
+        if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+        try {
+            synchronized (sessions) {
+                if (!valid(token)) { status(ex, 401); return; }
+                service.finishManagementRemoval(group);
+            }
+        } catch (IllegalArgumentException unknown) {
+            status(ex, 404); return;
+        } catch (IOException notReady) {
+            status(ex, 409); return;
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        status(ex, 204);
+    }
+
+    private void trustDevice(HttpExchange ex, GroupId group, String device, String token)
+            throws IOException {
+        if (!"text/plain;charset=UTF-8".equalsIgnoreCase(ex.getRequestHeaders().getFirst("Content-Type"))) {
+            status(ex, 415); return;
+        }
+        String body = new String(ex.getRequestBody().readNBytes(6), StandardCharsets.US_ASCII);
+        if (!body.equals("true") && !body.equals("false")) { status(ex, 400); return; }
+        boolean trusted = body.equals("true");
+        if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+        try {
+            synchronized (sessions) {
+                if (!valid(token)) { status(ex, 401); return; }
+                service.setManagementTrust(group, DeviceId.of(device), trusted);
+            }
+        } catch (IllegalArgumentException unknown) {
+            status(ex, 404); return;
+        } catch (IOException failure) {
+            System.getLogger(ManagementHttp.class.getName()).log(System.Logger.Level.WARNING,
+                    "Trust change failed: {0}", failure.getClass().getSimpleName());
+            status(ex, 500); return;
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        // Read the refreshed list outside the session lock: it may query remote trust.
+        Map<String, Object> result = Map.of("group", group.value(),
+                "devices", service.managementDevices(group));
+        if (!valid(token)) { status(ex, 401); return; }
+        send(ex, "application/json", json.toJson(result).getBytes(StandardCharsets.UTF_8));
     }
 
     private void renameGroup(HttpExchange ex, GroupId id, String token) throws IOException {

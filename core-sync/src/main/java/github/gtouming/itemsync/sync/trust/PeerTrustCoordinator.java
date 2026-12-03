@@ -146,10 +146,30 @@ public final class PeerTrustCoordinator implements AutoCloseable {
     }
 
     public void untrustPeer(DiscoveredPeer peer) throws IOException {
-        trustStore.untrust(group, peer.fingerprint());
-        remoteTrustCache.invalidate(peer.fingerprint());
-        peerGroup.revokeClient(peer.fingerprint());
+        untrustFingerprint(peer.fingerprint());
         peerGroup.removePeer(peer.nodeId());
+    }
+
+    /**
+     * Trusts a pinned certificate without an announcement. Used for known devices that are
+     * currently offline: the pin and the inbound allowance are enough, and the next discovery
+     * pass connects normally.
+     */
+    public void trustFingerprint(String fingerprint) throws IOException {
+        trustStore.trust(group, fingerprint);
+        remoteTrustCache.invalidate(fingerprint);
+        peerGroup.allowClient(fingerprint);
+        lastWarning = null;
+    }
+
+    /**
+     * Drops the pin of one certificate in this group and closes whatever connections it
+     * currently holds, whether or not an announcement exists.
+     */
+    public void untrustFingerprint(String fingerprint) throws IOException {
+        trustStore.untrust(group, fingerprint);
+        remoteTrustCache.invalidate(fingerprint);
+        peerGroup.revokeClient(fingerprint);
         lastWarning = null;
     }
 
