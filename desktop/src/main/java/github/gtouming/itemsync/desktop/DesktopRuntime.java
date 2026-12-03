@@ -11,8 +11,6 @@ import java.awt.Color;
 import java.awt.Desktop;
 import java.awt.Font;
 import java.awt.Graphics2D;
-import java.awt.MenuItem;
-import java.awt.PopupMenu;
 import java.awt.RenderingHints;
 import java.awt.SystemTray;
 import java.awt.TrayIcon;
@@ -193,31 +191,80 @@ public final class DesktopRuntime implements AutoCloseable {
         if (!SystemTray.isSupported()) {
             return;
         }
-        PopupMenu menu = new PopupMenu();
-        MenuItem open = new MenuItem("打开管理页");
-        MenuItem sync = new MenuItem("全部同步");
-        MenuItem exit = new MenuItem("退出");
-        open.addActionListener(action -> openManagement());
-        sync.addActionListener(action -> syncAll());
-        exit.addActionListener(action -> {
-            exiting = true;
-            close();
-            System.exit(0);
-        });
-        menu.add(open);
-        menu.add(sync);
-        menu.addSeparator();
-        menu.add(exit);
-
-        TrayIcon icon = new TrayIcon(trayImage(), "ItemSync", menu);
+        TrayIcon icon = new TrayIcon(trayImage(), "ItemSync");
         icon.setImageAutoSize(true);
         icon.addActionListener(action -> openManagement());
+        // The menu is built when it opens, so it reflects whether a sync is available now.
+        // An AWT PopupMenu draws with a font that has no CJK coverage on Windows, which shows
+        // the labels as boxes; a Swing menu lets the font be chosen explicitly.
+        icon.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseReleased(java.awt.event.MouseEvent event) {
+                if (event.isPopupTrigger()) showTrayMenu(icon, event);
+            }
+        });
         try {
             SystemTray.getSystemTray().add(icon);
             trayIcon = icon;
         } catch (AWTException failure) {
             LOG.log(System.Logger.Level.WARNING, "Cannot install the tray icon", failure);
         }
+    }
+
+    private void showTrayMenu(TrayIcon icon, java.awt.event.MouseEvent event) {
+        Font font = trayFont();
+        javax.swing.JPopupMenu menu = new javax.swing.JPopupMenu();
+        menu.setLightWeightPopupEnabled(false);
+        menu.setFont(font);
+        menu.setBackground(new Color(0xFBFAF6));
+        menu.setBorder(javax.swing.BorderFactory.createLineBorder(new Color(0xD9D3C7)));
+        menu.add(trayItem("打开管理页", font, this::openManagement));
+        menu.add(trayItem("全部同步", font, this::syncAll));
+        menu.addSeparator();
+        menu.add(trayItem("退出", font, () -> {
+            exiting = true;
+            close();
+            System.exit(0);
+        }));
+        // The owner window exists only so the menu can dismiss on an outside click; it is
+        // disposed once the menu closes, not while it is still showing.
+        javax.swing.JFrame owner = new javax.swing.JFrame();
+        owner.setUndecorated(true);
+        owner.setType(java.awt.Window.Type.UTILITY);
+        owner.setLocation(event.getXOnScreen(), event.getYOnScreen());
+        owner.setVisible(true);
+        menu.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) { }
+            @Override public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {
+                javax.swing.SwingUtilities.invokeLater(owner::dispose);
+            }
+            @Override public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) {
+                javax.swing.SwingUtilities.invokeLater(owner::dispose);
+            }
+        });
+        menu.show(owner, 0, 0);
+    }
+
+    private static javax.swing.JMenuItem trayItem(String text, Font font, Runnable action) {
+        javax.swing.JMenuItem item = new javax.swing.JMenuItem(text);
+        item.setFont(font);
+        item.setBackground(new Color(0xFBFAF6));
+        item.setForeground(new Color(0x171B1E));
+        item.setBorderPainted(false);
+        item.addActionListener(clicked -> action.run());
+        return item;
+    }
+
+    /** A font that can actually draw Chinese; the platform default may not. */
+    private static Font trayFont() {
+        String[] candidates = {"Microsoft YaHei UI", "Microsoft YaHei", "SimSun",
+                "Noto Sans CJK SC"};
+        for (String name : candidates) {
+            Font font = new Font(name, Font.PLAIN, 12);
+            if (font.canDisplay('中')) {
+                return font;
+            }
+        }
+        return new Font(Font.DIALOG, Font.PLAIN, 12);
     }
 
     /** The tray mark: a bidirectional arrow on the paper surface, drawn at 16px. */
