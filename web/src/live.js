@@ -1,17 +1,21 @@
 import { createApp, ref, shallowRef, computed, nextTick, onMounted, onUnmounted } from 'vue';
-import { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil } from '@lucide/vue';
+import { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil, Play, Trash2 } from '@lucide/vue';
 import { render } from './page.html';
 import { devicePage, deviceRows, writeTrust } from './devices.js';
 import { trustControl, trustSummary } from './trust.js';
+import { runSync, syncControl } from './sync.js';
+import { readConflicts, writeResolution, conflictPage, conflictControl, resolutions } from './conflicts.js';
+import { writeRemoval, deleteGroup, removalControl } from './removal.js';
 import { androidManagement } from './android-management.js';
 import './style.css';
 
-createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil }, setup() {
+createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil, Play, Trash2 }, setup() {
   const android = document.documentElement.dataset.platform === 'android';
   const androidPort = android ? androidManagement(window, nativeLifecycle) : null;
   let nativeForeground = false, groupListScroll = 0;
   const scenario = ref('checking'), password = ref(''), error = ref(''), busy = ref(false);
   const groups = ref([]), pageState = shallowRef(), deleted = ref(false);
+  const conflictState = shallowRef();
   const form = ref(''), name = ref(''), groupId = ref(''), root = ref(''), editing = ref(false);
   const nameField = ref(null), renameButton = ref(null);
   const settingsOpen = ref(false), autostart = shallowRef(null), autostartBusy = ref(false), autostartError = ref('');
@@ -217,12 +221,117 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
   });
   pageState.value = page.state;
   const trust = trustControl(page);
+
+  const conflicts = conflictPage(async group => {
+    const version = epoch;
+    try {
+      return await readConflicts(api, group);
+    } catch (cause) {
+      if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+      if (cause.code === 'locked') { hide('locked'); throw Object.assign(new Error(), { code: 'unavailable' }); }
+      if (cause.code === 'notFound') throw Object.assign(new Error('该组已删除'), { code: 'deleted' });
+      throw cause;
+    }
+  }, Date.now, value => {
+    conflictState.value = value;
+    // A fresh conflict list answers whatever the last refusal was about.
+    if (value.phase === 'ready') conflictHit.clear();
+    if (value.phase === 'deleted') {
+      groups.value = groups.value.filter(g => g.id !== value.group);
+      previous = null; deleted.value = true;
+    }
+  }, async (group, conflictId, choice) => {
+    const version = epoch;
+    let rows;
+    try {
+      rows = await writeResolution(api, group, conflictId, choice);
+    } catch (cause) {
+      if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+      if (cause.code === 'locked') { hide('locked'); throw cause; }
+      throw cause;
+    }
+    if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+    return rows;
+  });
+  conflictState.value = conflicts.state;
+  const conflictHit = conflictControl(conflicts);
+
+  const sync = syncControl({ sync: async group => {
+    const version = epoch;
+    let list;
+    try {
+      // An empty text body is what both sync routes take.
+      list = await runSync(api, group);
+    } catch (cause) {
+      if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+      if (cause.code === 'locked') { hide('locked'); throw cause; }
+      throw cause;
+    }
+    if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+    return list;
+  } });
+
+  const removal = removalControl({
+    removal: (group, action) => writeRemoval(api, group, action),
+    remove: group => deleteGroup(api, group),
+    onExpired: () => hide('locked')
+  });
+  // The Android bridge serves neither the sync, conflict nor removal routes, so the group
+  // surface says so once instead of letting each control fail as "not found".
+  const serverTools = !android;
+
+  function askRemoval() {
+    if (!serverTools || !previous) return;
+    return removal.begin(previous);
+  }
+  async function requestSync() {
+    if (!serverTools || !previous) return;
+    const group = previous;
+    const { outcome } = await sync.run('group', group);
+    // A run rewrites the conflicts of the group it synced, so that list is re-read.
+    if (outcome === 'done' && previous === group) conflicts.select(group);
+  }
+  async function requestSyncAll() {
+    if (!serverTools) return;
+    const { outcome } = await sync.run('all');
+    if (outcome === 'done' && previous) conflicts.select(previous);
+  }
+  async function retryRemoval() {
+    if (!serverTools || !previous) return;
+    return removal.begin(previous);
+  }
+  async function cancelRemoval() {
+    if (!serverTools) return;
+    return removal.cancel();
+  }
+  async function confirmDelete() {
+    if (!serverTools) return;
+    const group = removal.group.value;
+    const { outcome } = await removal.confirm();
+    if (outcome === 'deleted' && group) forgetGroup(group);
+    else if (outcome === 'notFound' && group) await retry();
+  }
+  async function resolveConflict(row, choice) {
+    if (!serverTools) return;
+    return conflictHit.resolve(row, choice);
+  }
+  /** The group is really gone: drop it from the list instead of waiting for the next read. */
+  function forgetGroup(group) {
+    groups.value = groups.value.filter(g => g.id !== group);
+    if (previous === group) { previous = null; page.clear(); }
+    deleted.value = true;
+    conflicts.clear();
+    sync.clearGroup();
+    removal.reset();
+  }
   function hide(reason) {
     ++epoch; groups.value = []; scenario.value = reason; password.value = ''; busy.value = false;
     settingsOpen.value = false; autostart.value = null; autostartBusy.value = false; autostartError.value = '';
-    trust.clear();
-    if (reason === 'locked') { begin(''); token = ''; previous = null; groupListScroll = 0; deleted.value = false; page.clear(); }
-    else { if (form.value === 'rename') begin(''); page.conceal(); }
+    trust.clear(); conflictHit.clear(); sync.clear();
+    // A removal the page walks away from keeps the group frozen, so it is cancelled first.
+    removal.abandon();
+    if (reason === 'locked') { begin(''); token = ''; previous = null; groupListScroll = 0; deleted.value = false; page.clear(); conflicts.clear(); }
+    else { if (form.value === 'rename') begin(''); page.conceal(); conflicts.conceal(); }
   }
   async function retry() {
     const version = ++epoch;
@@ -263,13 +372,20 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
   }
   function select(id) {
     if (android && id && !previous && !form.value) groupListScroll = window.scrollY;
-    begin(''); deleted.value = false; previous = id; trust.clear();
+    begin(''); deleted.value = false; previous = id; trust.clear(); conflictHit.clear(); sync.clearGroup(); removal.reset();
     const result = page.select(id);
+    conflicts.select(serverTools ? id : null);
     if (android && id) nextTick(() => { if (previous === id) window.scrollTo(0, 0); });
     if (android && !id) restoreGroupList();
     return result;
   }
-  function refresh() { if (!form.value && scenario.value === 'normal' && previous && page.state.phase !== 'loading' && page.writing === null) return page.select(previous); }
+  function refresh() {
+    if (form.value || scenario.value !== 'normal' || !previous || page.state.phase === 'loading' || page.writing !== null) return;
+    // The conflict list belongs to the same surface, so it is re-read with the device list —
+    // unless a resolution is in flight, which would be thrown away by a new read.
+    if (conflicts.resolving === null) conflicts.select(previous);
+    return page.select(previous);
+  }
   function visible() {
     clearInterval(timer); hide(document.hidden && picking ? 'picking' : 'checking');
     if (!document.hidden) { retry(); timer = setInterval(refresh, 15000); }
@@ -319,6 +435,18 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
     // The Android management bridge only serves /devices/{group}; the desktop route is the one
     // that accepts a trust write. Say so instead of letting every toggle fail as "not found".
     trustUnsupported: android,
+    // The same bridge serves no sync, conflict or removal route at all, so those surfaces are
+    // absent there rather than present and broken.
+    serverTools,
+    syncBusy: sync.busy, requestSync, requestSyncAll,
+    groupSync: computed(() => sync.result.value?.scope === 'group' ? sync.result.value : null),
+    allSync: computed(() => sync.result.value?.scope === 'all' ? sync.result.value : null),
+    groupSyncError: computed(() => sync.error.value?.scope === 'group' ? sync.error.value.text : ''),
+    allSyncError: computed(() => sync.error.value?.scope === 'all' ? sync.error.value.text : ''),
+    conflictState, conflictBusy: conflictHit.busy, conflictError: conflictHit.error, resolutions, resolveConflict,
+    removalState: removal.state, removalError: removal.error, removalNote: removal.note,
+    removalBusy: computed(() => removal.busy),
+    askRemoval, retryRemoval, cancelRemoval, confirmDelete,
     blocked: computed(() => scenario.value !== 'normal'), group: computed(() => groups.value.find(g => g.id === pageState.value.group)),
     time: t => new Date(t).toLocaleTimeString('zh-CN', { hour12: false }) };
 } }).mount('#app');

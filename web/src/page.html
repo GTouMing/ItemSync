@@ -17,6 +17,10 @@
     <nav aria-label="同步组"><button v-for="g in groups" :key="g.id" class="grouprow" :aria-current="g.id === group?.id && (!form || form === 'rename') ? 'true' : undefined" :disabled="form === 'rename' && editing" @click="select(g.id)">
       <Folder aria-hidden="true"/><span><strong>{{ g.name }}</strong><small>{{ g.id }}</small></span><span v-if="!g.enabled" class="tag">已停用</span>
     </button></nav><p v-if="!groups.length">暂无同步组</p>
+    <div v-if="serverTools" class="all-sync"><button type="button" :disabled="syncBusy !== null || !groups.length" @click="requestSyncAll"><Play aria-hidden="true"/>{{ syncBusy === 'all' ? '正在同步全部组…' : '全部同步' }}</button>
+      <p v-if="allSyncError" class="notice" role="alert">{{ allSyncError }}</p>
+      <p v-else-if="allSync" class="result" role="status">{{ allSync.text }}<small>{{ time(allSync.at) }}</small></p>
+    </div>
     <div class="actions"><button :disabled="live && editing" @click="begin('create')"><Plus/>创建组</button><button :disabled="live && editing" @click="begin('join')"><LogIn/>加入组</button></div>
     <div v-if="live && android" class="local-settings"><button type="button" @click="openLegacy"><Settings aria-hidden="true"/>旧版管理工具</button><p v-if="!form && error" role="alert">{{ error }}</p></div>
     <div v-if="live && !android" class="local-settings">
@@ -49,9 +53,12 @@
     <template v-else-if="group"><div class="kicker"><Folder/> 同步组 <span>/</span> {{group.id}}</div>
       <div class="title"><h1>{{ group.name }}</h1><div class="group-tools">
         <button v-if="live && !android" ref="renameButton" type="button" title="修改本机组名" aria-label="修改本机组名" @click="openRename"><Pencil aria-hidden="true"/></button>
+        <button v-if="serverTools" type="button" :disabled="syncBusy !== null" @click="requestSync"><Play aria-hidden="true"/>{{ syncBusy === 'group' ? '正在同步…' : '立即同步' }}</button>
         <button @click="refresh" :disabled="pageState.phase === 'loading'"><RefreshCw/>刷新</button>
       </div></div>
       <p v-if="!group.enabled" class="notice">该组已停用，不更新在线状态。</p>
+      <p v-if="groupSyncError" class="notice" role="alert">{{ groupSyncError }}</p>
+      <p v-else-if="groupSync" class="result" role="status">{{ groupSync.text }}<small>{{ time(groupSync.at) }}</small></p>
       <div class="sectionhead"><h2>组内设备</h2><span v-if="pageState.updated !== null" class="count">{{ pageState.rows.length }}</span></div>
       <div role="status"><p class="notice" v-if="pageState.phase === 'stale'">刷新失败。以下在线和信任状态均为上次结果。</p><p v-if="pageState.phase === 'failed'">设备列表加载失败，请重试。</p><p v-if="pageState.phase === 'loading'">正在读取设备列表…</p></div>
       <p v-if="trustError" class="notice" role="alert">{{ trustError.text }}</p>
@@ -62,6 +69,42 @@
         <td><span class="mobile-label">对方是否信任本机</span>{{ group.enabled ? d.remote : '未知' }}</td><td><span class="mobile-label">双方信任状态</span>{{ trustSummary(d, group.enabled) }}</td></tr>
       </tbody></table><p v-if="pageState.phase === 'ready' && !pageState.rows.length">组内暂无设备</p>
       <p v-if="pageState.updated !== null" class="meta">最后成功刷新 {{ time(pageState.updated) }}</p>
+      <section v-if="serverTools" class="panel" aria-labelledby="conflicts-title" :aria-busy="conflictBusy !== null">
+        <div class="sectionhead"><h2 id="conflicts-title">未解决的冲突</h2><span v-if="conflictState.updated !== null" class="count">{{ conflictState.rows.length }}</span></div>
+        <div role="status"><p class="notice" v-if="conflictState.phase === 'stale'">冲突列表刷新失败，以下为上次结果。</p><p v-if="conflictState.phase === 'failed'">冲突列表加载失败，请重试。</p><p v-if="conflictState.phase === 'loading'">正在读取冲突列表…</p></div>
+        <p v-if="conflictError" class="notice" role="alert">{{ conflictError.text }}</p>
+        <ul v-if="conflictState.rows.length" class="conflicts">
+          <li v-for="c in conflictState.rows" :key="c.id"><div class="conflict-path">{{ c.path }}<small>发现于 {{ c.detected }}</small></div>
+            <div class="conflict-actions" role="group" :aria-label="'处理冲突：' + c.path">
+              <button v-for="option in resolutions" :key="option.choice" type="button" :disabled="conflictBusy !== null" @click="resolveConflict(c, option.choice)">{{ option.label }}</button>
+              <span v-if="conflictBusy === c.id" class="trustnote" role="status">正在保存处理结果…</span>
+            </div></li>
+        </ul>
+        <p v-if="conflictState.phase === 'ready' && !conflictState.rows.length">该组没有未解决的冲突</p>
+      </section>
+      <section v-if="serverTools" class="panel danger-zone" aria-labelledby="delete-title" :aria-busy="removalBusy">
+        <div class="sectionhead"><h2 id="delete-title">删除同步组</h2></div>
+        <p class="meta">删除前需要先请本机服务停止该组的同步。</p>
+        <div v-if="removalState === 'idle'" class="actions"><button type="button" class="danger" @click="askRemoval"><Trash2 aria-hidden="true"/>删除该组</button></div>
+        <template v-else>
+          <p v-if="removalState === 'requesting'" role="status">正在确认能否删除…</p>
+          <p v-else-if="removalState === 'waiting'" role="status">正在等待当前同步结束</p>
+          <p v-else-if="removalState === 'cancelling'" role="status">正在取消删除请求…</p>
+          <p v-else-if="removalState === 'deleting'" role="status">正在删除…</p>
+          <template v-else-if="removalState === 'ready'">
+            <p class="confirm">该组本地版本历史将被清除，同步目录中的文件不会被删除。</p>
+            <div class="actions"><button type="button" class="danger" :disabled="removalBusy" @click="confirmDelete"><Trash2 aria-hidden="true"/>确认删除</button></div>
+          </template>
+          <template v-else-if="removalState === 'failed'">
+            <p class="notice">该组上一次同步失败，因此不会删除。请先解决同步问题，或取消删除请求。</p>
+          </template>
+          <p v-if="removalNote" class="meta" role="status">{{ removalNote }}</p>
+          <p v-if="removalError" class="notice" role="alert">{{ removalError }}</p>
+          <div class="actions"><button v-if="removalState !== 'ready'" type="button" :disabled="removalBusy" @click="cancelRemoval">取消删除</button>
+            <button v-if="removalState === 'lapsed' || removalState === 'refused'" type="button" :disabled="removalBusy" @click="retryRemoval">重新开始删除</button>
+          </div>
+        </template>
+      </section>
     </template><div v-else class="placeholder"><Network/><h1>{{ groups.length ? '请选择同步组' : '暂无同步组' }}</h1></div>
   </section>
 </main>

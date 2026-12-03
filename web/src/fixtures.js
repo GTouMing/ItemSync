@@ -15,3 +15,14 @@ export function sampleDevices(id) {
     default: return [];
   }
 }
+
+/** Two open conflicts for the first sample group, so the resolution controls have something to do. */
+export function sampleConflicts(id) {
+  if (id !== 'work2026') return [];
+  return [
+    { id: 'conf-0001', path: '项目/预算表.xlsx', detectedAt: '2026-02-03T04:05:06Z',
+      copyPath: '项目/预算表 (本机副本).xlsx', localVersion: 'ver-local-1', remoteVersion: 'ver-remote-2' },
+    { id: 'conf-0002', path: '笔记/会议纪要.md', detectedAt: '2026-02-04T09:10:11Z',
+      copyPath: null, localVersion: null, remoteVersion: 'ver-remote-3' }
+  ];
+}
