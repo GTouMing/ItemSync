@@ -326,6 +326,52 @@ class ManagementHttpTest {
         } finally { java.util.Arrays.fill(key, '\0'); }
     }
 
+    @Test void manualSyncRoutesRunOneOrEveryGroup() throws Exception {
+        Path data = temp.resolve("data");
+        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var archiveRoot = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
+        var workRoot = java.nio.file.Files.createDirectory(temp.resolve("work")).toRealPath();
+        var choice = new java.util.concurrent.atomic.AtomicReference<>(archiveRoot);
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(data), service,
+                     () -> java.util.concurrent.CompletableFuture.completedFuture(choice.get()))) {
+            var setup = post(http, "/setup", UUID.randomUUID().toString(), null);
+            assertEquals(200, setup.statusCode());
+            String session = setup.body();
+            assertEquals(202, post(http, "/root/pick", "", session).statusCode());
+            var archive = post(http, "/groups/create", "Archive", session);
+            assertEquals(200, archive.statusCode());
+            GroupId groupA = GroupId.parse(archive.body());
+            choice.set(workRoot);
+            assertEquals(202, post(http, "/root/pick", "", session).statusCode());
+            GroupId groupB = GroupId.random();
+            assertEquals(200, post(http, "/groups/join/" + groupB.value(), "Work", session).statusCode());
+            // A file in the root so the run has real work to report.
+            java.nio.file.Files.writeString(archiveRoot.resolve("a.txt"), "hello");
+
+            assertEquals(401, post(http, "/groups/" + groupA.value() + "/sync", "", null).statusCode());
+            assertEquals(401, post(http, "/sync/all", "", null).statusCode());
+            assertEquals(404, post(http, "/groups/missing1/sync", "", session).statusCode());
+
+            // With no trusted peer a run has nothing to report, so an empty array is the
+            // correct answer; what matters is that the run was accepted and executed.
+            var one = post(http, "/groups/" + groupA.value() + "/sync", "", session);
+            assertEquals(200, one.statusCode());
+            assertTrue(JsonParser.parseString(one.body()).isJsonArray());
+
+            assertEquals(200, post(http, "/sync/all", "", session).statusCode());
+
+            // A frozen group refuses manual sync instead of running behind the removal.
+            assertEquals("READY", JsonParser.parseString(
+                    post(http, "/groups/" + groupA.value() + "/removal", "request", session).body())
+                    .getAsJsonObject().get("state").getAsString());
+            assertEquals(409, post(http, "/groups/" + groupA.value() + "/sync", "", session).statusCode());
+            // The other group still syncs while A is frozen.
+            assertEquals(200, post(http, "/groups/" + groupB.value() + "/sync", "", session).statusCode());
+            post(http, "/groups/" + groupA.value() + "/removal", "cancel", session);
+        }
+    }
+
     @Test void deletingOneGroupLeavesTheOthersAndClearsOnlyItsOwnMetadata() throws Exception {
         Path data = temp.resolve("data");
         var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));

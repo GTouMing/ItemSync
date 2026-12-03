@@ -332,6 +332,12 @@ public final class DesktopService implements AutoCloseable {
         return runtime == null ? GroupRuntime.RemovalState.NONE : runtime.requestRemoval();
     }
 
+    /** Reads the removal state of one group without starting a removal. */
+    public GroupRuntime.RemovalState removalStateOf(GroupId groupId) {
+        GroupRuntime runtime = groupRuntimes().get(groupId);
+        return runtime == null ? GroupRuntime.RemovalState.NONE : runtime.removalState();
+    }
+
     /** Undoes a pending removal so the group accepts runs again. */
     public void cancelManagementRemoval(GroupId groupId) {
         GroupRuntime runtime = groupRuntimes().get(groupId);

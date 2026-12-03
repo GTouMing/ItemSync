@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import github.gtouming.itemsync.domain.identity.DeviceId;
 import github.gtouming.itemsync.domain.identity.GroupId;
+import github.gtouming.itemsync.sync.engine.SyncRunResult;
 import github.gtouming.itemsync.sync.engine.group.GroupRuntime;
 import github.gtouming.itemsync.platform.desktop.DesktopSecurity;
 import github.gtouming.itemsync.platform.desktop.DesktopGroup;
@@ -19,6 +20,7 @@ import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CompletableFuture;
@@ -123,6 +125,10 @@ final class ManagementHttp implements AutoCloseable {
             } else if (path.matches("/devices/[a-z0-9]{8}/[A-Za-z0-9-]{1,64}/trust")) {
                 String[] parts = path.split("/");
                 trustDevice(ex, GroupId.parse(parts[2]), parts[3], token); return;
+            } else if (path.matches("/groups/[a-z0-9]{8}/sync")) {
+                syncGroup(ex, GroupId.parse(path.substring(8, 16)), token); return;
+            } else if (path.equals("/sync/all")) {
+                syncAll(ex, token); return;
             } else if (path.equals("/groups")) {
                 result = service.groups().stream().map(g -> Map.of("id", g.id().value(), "name", g.name(), "enabled", g.enabled())).toList();
             } else if (path.matches("/devices/[a-z0-9]{8}")) {
@@ -228,6 +234,55 @@ final class ManagementHttp implements AutoCloseable {
         }
         if (!valid(token)) { status(ex, 401); return; }
         status(ex, 204);
+    }
+
+    /**
+     * Runs one group now. The run itself touches the metadata store and the network, so it
+     * happens outside the session lock; only the authorization check is inside it.
+     */
+    private void syncGroup(HttpExchange ex, GroupId group, String token) throws IOException {
+        if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+        synchronized (sessions) {
+            if (!valid(token)) { status(ex, 401); return; }
+            // A group with a pending removal must not run; the page has to finish or cancel it.
+            if (service.removalStateOf(group) != GroupRuntime.RemovalState.NONE) {
+                status(ex, 409); return;
+            }
+        }
+        List<SyncRunResult> runs;
+        try {
+            runs = service.syncNow(group);
+        } catch (IllegalArgumentException unknown) {
+            status(ex, 404); return;
+        } catch (IOException failure) {
+            System.getLogger(ManagementHttp.class.getName()).log(System.Logger.Level.WARNING,
+                    "Manual sync failed: {0}", failure.getClass().getSimpleName());
+            status(ex, 500); return;
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        send(ex, "application/json", json.toJson(describe(runs)).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void syncAll(HttpExchange ex, String token) throws IOException {
+        synchronized (sessions) {
+            if (!valid(token)) { status(ex, 401); return; }
+        }
+        List<SyncRunResult> runs;
+        try {
+            runs = service.syncAllNow();
+        } catch (IOException failure) {
+            System.getLogger(ManagementHttp.class.getName()).log(System.Logger.Level.WARNING,
+                    "Manual sync of every group failed: {0}",
+                    failure.getClass().getSimpleName());
+            status(ex, 500); return;
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        send(ex, "application/json", json.toJson(describe(runs)).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static List<Map<String, Integer>> describe(List<SyncRunResult> runs) {
+        return runs.stream().map(run -> Map.of("pulled", run.pulled(), "deleted", run.deleted(),
+                "conflicts", run.conflicts(), "pendingPush", run.pendingPush())).toList();
     }
 
     private void trustDevice(HttpExchange ex, GroupId group, String device, String token)
