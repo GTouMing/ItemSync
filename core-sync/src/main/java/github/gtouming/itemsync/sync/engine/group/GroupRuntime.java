@@ -118,19 +118,46 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     private boolean running;
     private boolean runFailed;
     private volatile boolean closed;
+    /** When the current removal request was made, so a stuck run cannot freeze the group. */
+    private volatile long removalRequestedAt;
+    /** A removal that waits this long is dropped, because the run it waited for is stuck. */
+    private static final java.time.Duration REMOVAL_TIMEOUT = java.time.Duration.ofMinutes(10);
 
     /** Freezes new runs immediately; an already admitted run keeps its nested work. */
     public synchronized RemovalState requestRemoval() {
         if (closed) throw new IllegalStateException("the sync group is closed");
-        if (removal == RemovalState.NONE) removal = running ? RemovalState.WAITING : RemovalState.READY;
+        // A WAITING request whose run never ends, and a READY or SYNC_FAILED decision nobody
+        // came back to finish, both lapse: keeping them would leave the group frozen forever.
+        if (removal != RemovalState.NONE && expired()) {
+            removal = RemovalState.NONE;
+            removalRequestedAt = 0;
+        }
+        if (removal == RemovalState.NONE) {
+            removal = running ? RemovalState.WAITING : RemovalState.READY;
+            removalRequestedAt = System.nanoTime();
+        }
         return removal;
+    }
+
+    private boolean expired() {
+        return removalRequestedAt != 0
+                && System.nanoTime() - removalRequestedAt > REMOVAL_TIMEOUT.toNanos();
     }
 
     public synchronized void cancelRemoval() {
         removal = RemovalState.NONE;
+        removalRequestedAt = 0;
     }
 
-    public RemovalState removalState() {
+    /**
+     * Reads the state without starting a removal. An expired WAITING reports NONE, so a caller
+     * asking "is this group still frozen?" is not told yes by a request that has lapsed.
+     */
+    public synchronized RemovalState removalState() {
+        if (removal != RemovalState.NONE && expired()) {
+            removal = RemovalState.NONE;
+            removalRequestedAt = 0;
+        }
         return removal;
     }
 
@@ -291,6 +318,9 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
                 synchronized (this) {
                     if (removal == RemovalState.WAITING) {
                         removal = runFailed ? RemovalState.SYNC_FAILED : RemovalState.READY;
+                        // Stamp the settled state too: a page that never comes back must not
+                        // leave the group frozen on a decision nobody is going to finish.
+                        removalRequestedAt = System.nanoTime();
                     }
                     running = false;
                 }
