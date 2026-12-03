@@ -67,6 +67,7 @@ androidComponents.onVariants { variant ->
 }
 
 dependencies {
+    implementation(libs.androidx.activity)
     implementation(project(":core-sync"))
     implementation(project(":core-store"))
     implementation(libs.gson)

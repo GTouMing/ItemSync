@@ -1,6 +1,5 @@
 package github.gtouming.itemsync.android;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
@@ -22,6 +21,9 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
+
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -36,7 +38,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public final class ManagementActivity extends Activity {
+public final class ManagementActivity extends ComponentActivity {
     private static final String TAG = "ItemSyncManagement";
     private static final Uri ORIGIN = Uri.parse("https://appassets.androidplatform.net");
     private static final String PAGE = ORIGIN + "/android.html";
@@ -50,6 +52,7 @@ public final class ManagementActivity extends Activity {
     private ManagementDevices devices;
     private WebView webView;
     private WebMessagePort port;
+    private OnBackPressedCallback backCallback;
     private String pickerToken;
     private ManagementSession.Reply pickerResult;
     private boolean pickerOpen;
@@ -71,6 +74,7 @@ public final class ManagementActivity extends Activity {
         var filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, filter, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(screenOff, filter);
+        registerBackCallback();
         webView = new WebView(this);
         var settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -402,9 +406,24 @@ public final class ManagementActivity extends Activity {
         super.onPause();
     }
 
-    @Override public void onBackPressed() {
+    /**
+     * The page owns what back means: with a group open it returns to the group list, and on
+     * the list it asks the page to close.
+     */
+    private void handleBack() {
         if (port == null) finish();
         else lifecycle("back");
+    }
+
+    /**
+     * The AndroidX dispatcher is the route a back gesture takes on every supported version,
+     * including Android 16 where {@code onBackPressed} is no longer called at all.
+     */
+    private void registerBackCallback() {
+        backCallback = new OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() { handleBack(); }
+        };
+        getOnBackPressedDispatcher().addCallback(this, backCallback);
     }
 
     @Override protected void onDestroy() {
@@ -412,6 +431,10 @@ public final class ManagementActivity extends Activity {
         pageGeneration++;
         session.revoke();
         requests.shutdownNow();
+        if (backCallback != null) {
+            backCallback.remove();
+            backCallback = null;
+        }
         if (port != null) { port.close(); port = null; }
         webView.destroy();
         super.onDestroy();
