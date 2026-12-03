@@ -2,6 +2,7 @@ import { createApp, ref, shallowRef, computed, onMounted, onUnmounted } from 'vu
 import { Layers, Folder, Monitor, Smartphone, Laptop, RefreshCw, ArrowLeft, Plus, LogIn, Network, ShieldCheck } from '@lucide/vue';
 import { render } from './page.html';
 import { devicePage } from './devices.js';
+import { trustControl, trustSummary } from './trust.js';
 import { sampleGroups, sampleDevices } from './fixtures.js';
 import './style.css';
 
@@ -14,14 +15,21 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, R
   const error = ref('');
   const savedGroup = ref(null);
   const pageState = shallowRef();
+  // The preview keeps trust changes in memory only: nothing leaves the page.
+  const localTrust = new Map();
+  const rows = id => sampleDevices(id).map(d => ({ ...d, local: localTrust.get(`${id}/${d.id}`) ?? d.local }));
   const page = devicePage(async id => {
     if (scenario.value === 'failure') throw Object.assign(new Error('设备查询失败'), { code: 'unavailable' });
-    return sampleDevices(id);
-  }, Date.now, state => { pageState.value = state; });
+    return rows(id);
+  }, Date.now, state => { pageState.value = state; }, async (id, deviceId, trusted) => {
+    localTrust.set(`${id}/${deviceId}`, trusted);
+    return rows(id);
+  });
   pageState.value = page.state;
+  const trust = trustControl(page);
   const group = computed(() => groups.value.find(g => g.id === pageState.value.group));
   const blocked = computed(() => ['uncertain', 'locked', 'setup'].includes(scenario.value));
-  function select(id) { form.value = ''; return page.select(id); }
+  function select(id) { form.value = ''; trust.clear(); return page.select(id); }
   function refresh() { if (group.value && !blocked.value && !form.value) return page.select(group.value.id); }
   function changeScenario(next) {
     const wasBlocked = blocked.value;
@@ -65,5 +73,8 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, R
   onMounted(() => { document.addEventListener('visibilitychange', visibility); visibility(); });
   onUnmounted(() => { clearInterval(timer); document.removeEventListener('visibilitychange', visibility); page.clear(); });
   return { live: false, groups, scenario, group, pageState, blocked, form, name, groupId, error, select, refresh, changeScenario, enter, begin, add,
+    trustBusy: trust.busy, trustError: trust.error, toggleTrust: trust.toggle, trustSummary,
+    // The preview has no server, so every platform reports a writable trust switch.
+    trustUnsupported: false,
     time: stamp => new Date(stamp).toLocaleTimeString('zh-CN', { hour12: false }) };
 } }).mount('#app');

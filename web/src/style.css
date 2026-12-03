@@ -7,6 +7,12 @@
 .setting-toggle input{width:auto;margin:0;accent-color:var(--accent)}
 .setting-toggle:has(input:disabled){color:var(--muted)}
 .group-tools{display:flex;align-items:center;gap:.45rem;flex:none}
+.trustcell{display:grid;justify-items:start;gap:.2rem}
+.trustcell .setting-toggle{min-height:24px}
+.trustcell input{width:auto;margin:0;accent-color:var(--accent)}
+.trustcell label{color:inherit}
+.trustcell:has(input:disabled) label{color:var(--muted)}
+.trustnote{font-size:.85rem;color:var(--muted)}
 .workspace.android{display:block}
 .android:not(.detail) .content,.android.detail aside{display:none}
 .android aside{border:0}

@@ -1,7 +1,8 @@
 import { createApp, ref, shallowRef, computed, nextTick, onMounted, onUnmounted } from 'vue';
 import { Layers, Folder, Network, RefreshCw, ArrowLeft, ShieldCheck, Plus, LogIn, Settings, Pencil } from '@lucide/vue';
 import { render } from './page.html';
-import { devicePage } from './devices.js';
+import { devicePage, deviceRows, writeTrust } from './devices.js';
+import { trustControl, trustSummary } from './trust.js';
 import { androidManagement } from './android-management.js';
 import './style.css';
 
@@ -186,25 +187,40 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
       if (response.status === 401) { hide('locked'); return []; }
       if (response.status === 404) throw Object.assign(new Error('该组已删除'), { code: 'deleted' });
       if (!response.ok) throw new Error();
-      const result = await response.json();
-      if (result.group !== id) throw new Error();
-      return result.devices.map(d => ({ ...d, online: d.presence === 'ONLINE', local: d.locallyTrusted,
-        remote: { TRUSTED: '已信任', UNTRUSTED: '未信任', UNKNOWN: '未知' }[d.remoteTrust] }));
+      return deviceRows(await response.json(), id);
     } catch (cause) {
       if (cause.code === 'deleted') throw cause;
       throw Object.assign(new Error('设备查询失败'), { code: 'unavailable' });
     }
   }, Date.now, value => {
     pageState.value = value;
+    // A fresh list answers whatever the last refusal was about, so it is no longer shown.
+    if (value.phase === 'ready') trust.clear();
     if (value.phase === 'deleted') {
       groups.value = groups.value.filter(g => g.id !== value.group);
       previous = null; deleted.value = true;
     }
+  }, async (group, deviceId, trusted) => {
+    const version = epoch;
+    let rows;
+    try {
+      // A string body is posted as text/plain;charset=UTF-8, which the route requires.
+      rows = await writeTrust(api, group, deviceId, trusted);
+    } catch (cause) {
+      // A write that lands after the page moved on must not touch the new group's rows.
+      if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+      if (cause.code === 'locked') { hide('locked'); throw cause; }
+      throw cause;
+    }
+    if (version !== epoch) throw Object.assign(new Error(), { code: 'unavailable' });
+    return rows;
   });
   pageState.value = page.state;
+  const trust = trustControl(page);
   function hide(reason) {
     ++epoch; groups.value = []; scenario.value = reason; password.value = ''; busy.value = false;
     settingsOpen.value = false; autostart.value = null; autostartBusy.value = false; autostartError.value = '';
+    trust.clear();
     if (reason === 'locked') { begin(''); token = ''; previous = null; groupListScroll = 0; deleted.value = false; page.clear(); }
     else { if (form.value === 'rename') begin(''); page.conceal(); }
   }
@@ -247,13 +263,13 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
   }
   function select(id) {
     if (android && id && !previous && !form.value) groupListScroll = window.scrollY;
-    begin(''); deleted.value = false; previous = id;
+    begin(''); deleted.value = false; previous = id; trust.clear();
     const result = page.select(id);
     if (android && id) nextTick(() => { if (previous === id) window.scrollTo(0, 0); });
     if (android && !id) restoreGroupList();
     return result;
   }
-  function refresh() { if (!form.value && scenario.value === 'normal' && previous && page.state.phase !== 'loading') return page.select(previous); }
+  function refresh() { if (!form.value && scenario.value === 'normal' && previous && page.state.phase !== 'loading' && page.writing === null) return page.select(previous); }
   function visible() {
     clearInterval(timer); hide(document.hidden && picking ? 'picking' : 'checking');
     if (!document.hidden) { retry(); timer = setInterval(refresh, 15000); }
@@ -299,6 +315,10 @@ createApp({ render, components: { Layers, Folder, Network, RefreshCw, ArrowLeft,
   return { live: true, android, openLegacy, form, name, groupId, root, editing, begin, pick, add, scenario, password, error, busy, enter, retry, select, refresh, groups, pageState, deleted,
     nameField, renameButton, openRename, closeEditor, rename,
     settingsOpen, toggleSettings, autostart, autostartBusy, autostartError, loadAutostart, changeAutostart,
+    trustBusy: trust.busy, trustError: trust.error, toggleTrust: trust.toggle, trustSummary,
+    // The Android management bridge only serves /devices/{group}; the desktop route is the one
+    // that accepts a trust write. Say so instead of letting every toggle fail as "not found".
+    trustUnsupported: android,
     blocked: computed(() => scenario.value !== 'normal'), group: computed(() => groups.value.find(g => g.id === pageState.value.group)),
     time: t => new Date(t).toLocaleTimeString('zh-CN', { hour12: false }) };
 } }).mount('#app');

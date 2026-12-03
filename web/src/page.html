@@ -54,9 +54,12 @@
       <p v-if="!group.enabled" class="notice">该组已停用，不更新在线状态。</p>
       <div class="sectionhead"><h2>组内设备</h2><span v-if="pageState.updated !== null" class="count">{{ pageState.rows.length }}</span></div>
       <div role="status"><p class="notice" v-if="pageState.phase === 'stale'">刷新失败。以下在线和信任状态均为上次结果。</p><p v-if="pageState.phase === 'failed'">设备列表加载失败，请重试。</p><p v-if="pageState.phase === 'loading'">正在读取设备列表…</p></div>
-      <table v-if="pageState.rows.length" aria-label="设备在线与信任状态"><thead><tr><th>设备</th><th>在线状态</th><th>本机是否信任对方</th><th>对方是否信任本机</th></tr></thead><tbody>
+      <p v-if="trustError" class="notice" role="alert">{{ trustError.text }}</p>
+      <table v-if="pageState.rows.length" aria-label="设备在线与信任状态" :aria-busy="trustBusy !== null"><thead><tr><th>设备</th><th>在线状态</th><th>本机信任</th><th>对方是否信任本机</th><th>双方信任状态</th></tr></thead><tbody>
         <tr v-for="d in pageState.rows" :key="d.id"><th scope="row"><div class="identity"><component :is="{ desktop: 'Monitor', phone: 'Smartphone', laptop: 'Laptop' }[d.type]"/><span>{{ d.name }}<small>{{ d.id }}</small></span></div></th>
-        <td><span class="mobile-label">在线状态</span><span :class="{online:group.enabled && d.online && pageState.phase==='ready'}">{{ !group.enabled ? '未检测（组已停用）' : d.online ? '在线' : '离线' }}</span></td><td><span class="mobile-label">本机是否信任对方</span>{{ d.local ? '已信任' : '未信任' }}</td><td><span class="mobile-label">对方是否信任本机</span>{{ group.enabled ? d.remote : '未知' }}</td></tr>
+        <td><span class="mobile-label">在线状态</span><span :class="{online:group.enabled && d.online && pageState.phase==='ready'}">{{ !group.enabled ? '未检测（组已停用）' : d.online ? '在线' : '离线' }}</span></td>
+        <td><span class="mobile-label">本机是否信任对方</span><span class="trustcell"><span class="setting-toggle"><input :id="'trust-' + d.id" type="checkbox" :checked="d.local" :disabled="trustBusy === d.id || trustUnsupported" @change="toggleTrust(d, $event)"><label :for="'trust-' + d.id">本机信任</label></span><span v-if="trustBusy === d.id" class="trustnote" role="status">正在保存本机信任状态…</span><span v-else-if="trustUnsupported" class="trustnote">当前平台的管理页还不能修改信任</span><span v-else-if="!d.online" class="trustnote">设备离线，只能修改本机一侧</span></span></td>
+        <td><span class="mobile-label">对方是否信任本机</span>{{ group.enabled ? d.remote : '未知' }}</td><td><span class="mobile-label">双方信任状态</span>{{ trustSummary(d, group.enabled) }}</td></tr>
       </tbody></table><p v-if="pageState.phase === 'ready' && !pageState.rows.length">组内暂无设备</p>
       <p v-if="pageState.updated !== null" class="meta">最后成功刷新 {{ time(pageState.updated) }}</p>
     </template><div v-else class="placeholder"><Network/><h1>{{ groups.length ? '请选择同步组' : '暂无同步组' }}</h1></div>
