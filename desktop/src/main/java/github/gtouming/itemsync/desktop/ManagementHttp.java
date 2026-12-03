@@ -3,8 +3,10 @@ package github.gtouming.itemsync.desktop;
 import com.google.gson.Gson;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import github.gtouming.itemsync.domain.identity.ConflictId;
 import github.gtouming.itemsync.domain.identity.DeviceId;
 import github.gtouming.itemsync.domain.identity.GroupId;
+import github.gtouming.itemsync.sync.state.ConflictResolver;
 import github.gtouming.itemsync.sync.engine.SyncRunResult;
 import github.gtouming.itemsync.sync.engine.group.GroupRuntime;
 import github.gtouming.itemsync.platform.desktop.DesktopSecurity;
@@ -131,6 +133,13 @@ final class ManagementHttp implements AutoCloseable {
                 syncAll(ex, token); return;
             } else if (path.equals("/groups")) {
                 result = service.groups().stream().map(g -> Map.of("id", g.id().value(), "name", g.name(), "enabled", g.enabled())).toList();
+            } else if (path.matches("/conflicts/[a-z0-9]{8}")) {
+                GroupId group = GroupId.parse(path.substring(11));
+                if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+                result = Map.of("group", group.value(), "conflicts", service.openConflicts(group));
+            } else if (path.matches("/conflicts/[a-z0-9]{8}/[^/]{1,64}/resolve")) {
+                resolveConflict(ex, GroupId.parse(path.split("/")[2]), path.split("/")[3], token);
+                return;
             } else if (path.matches("/devices/[a-z0-9]{8}")) {
                 GroupId group = GroupId.parse(path.substring(9));
                 if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
@@ -283,6 +292,46 @@ final class ManagementHttp implements AutoCloseable {
     private static List<Map<String, Integer>> describe(List<SyncRunResult> runs) {
         return runs.stream().map(run -> Map.of("pulled", run.pulled(), "deleted", run.deleted(),
                 "conflicts", run.conflicts(), "pendingPush", run.pendingPush())).toList();
+    }
+
+    /**
+     * Applies one conflict decision. The body names the resolution so the page never has to
+     * guess what a bare POST means.
+     */
+    private void resolveConflict(HttpExchange ex, GroupId group, String conflict, String token)
+            throws IOException {
+        if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
+        if (!"text/plain;charset=UTF-8".equalsIgnoreCase(
+                ex.getRequestHeaders().getFirst("Content-Type"))) { status(ex, 415); return; }
+        String body = new String(ex.getRequestBody().readNBytes(16), StandardCharsets.US_ASCII);
+        ConflictResolver.Resolution resolution;
+        switch (body) {
+            case "keep-local" -> resolution = ConflictResolver.Resolution.KEEP_LOCAL;
+            case "keep-remote" -> resolution = ConflictResolver.Resolution.KEEP_REMOTE;
+            case "keep-both" -> resolution = ConflictResolver.Resolution.KEEP_BOTH;
+            default -> { status(ex, 400); return; }
+        }
+        synchronized (sessions) {
+            if (!valid(token)) { status(ex, 401); return; }
+        }
+        ConflictId id = new ConflictId(conflict);
+        // The resolver reports a conflict of another group or a missing one as IOException.
+        // Ask first so a caller learns "not found" instead of "server error".
+        if (service.openConflicts(group).stream().noneMatch(view -> view.id().equals(id))) {
+            status(ex, 404); return;
+        }
+        try {
+            service.resolveConflict(group, id, resolution);
+        } catch (IllegalArgumentException unknown) {
+            status(ex, 404); return;
+        } catch (IOException failure) {
+            System.getLogger(ManagementHttp.class.getName()).log(System.Logger.Level.WARNING,
+                    "Conflict resolution failed: {0}", failure.getClass().getSimpleName());
+            status(ex, 500); return;
+        }
+        if (!valid(token)) { status(ex, 401); return; }
+        send(ex, "application/json", json.toJson(Map.of("group", group.value(),
+                "conflicts", service.openConflicts(group))).getBytes(StandardCharsets.UTF_8));
     }
 
     private void trustDevice(HttpExchange ex, GroupId group, String device, String token)

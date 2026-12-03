@@ -326,6 +326,42 @@ class ManagementHttpTest {
         } finally { java.util.Arrays.fill(key, '\0'); }
     }
 
+    @Test void conflictRoutesListAndResolveOnlyTheNamedGroup() throws Exception {
+        Path data = temp.resolve("data");
+        var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
+        var root = java.nio.file.Files.createDirectory(temp.resolve("archive")).toRealPath();
+        var choice = new java.util.concurrent.atomic.AtomicReference<>(root);
+        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
+             var http = new ManagementHttp(new DesktopSecurity(data), service,
+                     () -> java.util.concurrent.CompletableFuture.completedFuture(choice.get()))) {
+            var setup = post(http, "/setup", UUID.randomUUID().toString(), null);
+            assertEquals(200, setup.statusCode());
+            String session = setup.body();
+            assertEquals(202, post(http, "/root/pick", "", session).statusCode());
+            var create = post(http, "/groups/create", "Archive", session);
+            assertEquals(200, create.statusCode());
+            GroupId group = GroupId.parse(create.body());
+
+            assertEquals(401, post(http, "/conflicts/" + group.value(), "", null).statusCode());
+            assertEquals(404, post(http, "/conflicts/missing1", "", session).statusCode());
+            var listed = post(http, "/conflicts/" + group.value(), "", session);
+            assertEquals(200, listed.statusCode());
+            var listedBody = JsonParser.parseString(listed.body()).getAsJsonObject();
+            assertEquals(group.value(), listedBody.get("group").getAsString());
+            assertEquals(0, listedBody.getAsJsonArray("conflicts").size());
+
+            String resolve = "/conflicts/" + group.value() + "/conflict-1/resolve";
+            assertEquals(401, post(http, resolve, "keep-local", null).statusCode());
+            for (String invalid : List.of("", "keep-everything", "KEEP_LOCAL")) {
+                assertEquals(400, post(http, resolve, invalid, session).statusCode());
+            }
+            // A conflict id that does not belong to this group is not found, not silent.
+            assertEquals(404, post(http, resolve, "keep-local", session).statusCode());
+            assertEquals(404, post(http, "/conflicts/missing1/conflict-1/resolve", "keep-local",
+                    session).statusCode());
+        }
+    }
+
     @Test void manualSyncRoutesRunOneOrEveryGroup() throws Exception {
         Path data = temp.resolve("data");
         var config = DesktopConfig.create(data, List.of(), 47800, "", Duration.ofSeconds(30));
