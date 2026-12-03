@@ -20,8 +20,6 @@ application {
     mainClass.set("github.gtouming.itemsync.desktop.DesktopLauncher")
 }
 
-val javafxVersion = "21.0.13"
-
 dependencies {
     implementation(project(":core-sync"))
     implementation(project(":core-store"))
@@ -29,10 +27,6 @@ dependencies {
     implementation(project(":platform-desktop"))
     implementation(libs.gson)
     runtimeOnly(libs.sqlite.jdbc)
-
-    implementation("org.openjfx:javafx-base:$javafxVersion:win")
-    implementation("org.openjfx:javafx-graphics:$javafxVersion:win")
-    implementation("org.openjfx:javafx-controls:$javafxVersion:win")
 
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
