@@ -10,7 +10,6 @@ import github.gtouming.itemsync.domain.model.ManifestEntry;
 import github.gtouming.itemsync.store.blob.FileSystemBlobStore;
 import github.gtouming.itemsync.store.metadata.jdbc.JdbcMetadataStore;
 import github.gtouming.itemsync.sync.apply.PathResolvers;
-import github.gtouming.itemsync.sync.engine.group.GroupRuntime.RemovalState;
 import github.gtouming.itemsync.sync.engine.transport.ManifestSnapshot;
 import github.gtouming.itemsync.sync.engine.transport.TlsRemotePeer;
 import github.gtouming.itemsync.transport.discovery.PeerAdvertisement;
@@ -115,8 +114,9 @@ class SyncDeviceTest {
     }
 
     @Test
-    void removalWaitsForTheCurrentRunAndLeavesOtherGroupsAvailable() throws Exception {
+    void tracksRunningStateWithoutBlockingOtherGroups() throws Exception {
         var group = device.group(GROUP_A);
+        assertFalse(group.isRunning());
         var started = new CountDownLatch(1);
         var finish = new CountDownLatch(1);
         var worker = Executors.newSingleThreadExecutor();
@@ -132,38 +132,16 @@ class SyncDeviceTest {
                 return group.syncNow();
             }));
             assertTrue(started.await(5, TimeUnit.SECONDS));
-            assertEquals(RemovalState.WAITING, group.requestRemoval());
-            assertThrows(IOException.class, group::syncNow);
+            assertTrue(group.isRunning());
             device.group(GROUP_B).syncNow();
-            group.cancelRemoval();
-            assertEquals(RemovalState.NONE, group.removalState());
-            assertEquals(RemovalState.WAITING, group.requestRemoval());
             finish.countDown();
             current.get(5, TimeUnit.SECONDS);
-            assertEquals(RemovalState.READY, group.removalState());
-            assertThrows(IOException.class, group::notifyPeers);
-            group.cancelRemoval();
-            group.syncNow();
+            assertFalse(group.isRunning());
         } finally {
             finish.countDown();
             worker.shutdownNow();
             assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS));
         }
-    }
-
-    @Test
-    void failedNestedRunCannotAuthorizeRemovalEvenWhenTheTriggerHandlesItsException() throws Exception {
-        var group = device.group(GROUP_A);
-        group.runSerialized(() -> {
-            assertEquals(RemovalState.WAITING, group.requestRemoval());
-            assertThrows(IOException.class, () -> group.runSerialized(() -> { throw new IOException("sync failed"); }));
-            return List.of();
-        });
-        assertEquals(RemovalState.SYNC_FAILED, group.requestRemoval());
-        assertThrows(IOException.class, group::syncNow);
-        group.cancelRemoval();
-        group.syncNow();
-        assertEquals(RemovalState.READY, group.requestRemoval());
     }
 
     @Test

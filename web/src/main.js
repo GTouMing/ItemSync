@@ -23,7 +23,6 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, R
   // 预览页的所有改动只留在内存里，不会有任何数据离开页面。
   const localTrust = new Map();
   const openConflicts = new Map(sampleGroups.map(g => [g.id, sampleConflicts(g.id)]));
-  const removalStates = new Map();
   const rows = id => sampleDevices(id).map(d => ({ ...d, local: localTrust.get(`${id}/${d.id}`) ?? d.local }));
   const page = devicePage(async id => {
     if (scenario.value === 'failure') throw Object.assign(new Error('设备查询失败'), { code: 'unavailable' });
@@ -43,14 +42,7 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, R
   const conflictHit = conflictControl(conflicts);
   // 预览里的手动同步返回一份固定的合理计数；它从不宣称真的运行过。
   const sync = syncControl({ sync: async group => group ? [{ pulled: 1, deleted: 0, conflicts: 1, pendingPush: 0 }] : [] });
-  // 预览无法真的冻结运行，所以删除状态按组模拟。
   const removal = removalControl({
-    removal: async (id, action) => {
-      if (action === 'cancel') { removalStates.delete(id); return 'NONE'; }
-      const next = removalStates.get(id) ?? 'READY';
-      removalStates.set(id, next);
-      return next;
-    },
     remove: async id => { groups.value = groups.value.filter(g => g.id !== id); }
   });
   const group = computed(() => groups.value.find(g => g.id === pageState.value.group));
@@ -67,8 +59,8 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, R
   }
   function requestSyncAll() { return sync.run('all'); }
   function resolveConflict(row, choice) { return conflictHit.resolve(row, choice); }
-  function askRemoval() { if (group.value) return removal.begin(group.value.id); }
-  function retryRemoval() { if (group.value) return removal.begin(group.value.id); }
+  function askRemoval() { if (group.value) return removal.ask(group.value.id); }
+  function retryRemoval() { return confirmDelete(); }
   function cancelRemoval() { return removal.cancel(); }
   async function confirmDelete() {
     const id = removal.group.value;

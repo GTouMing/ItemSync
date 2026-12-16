@@ -18,7 +18,6 @@ import github.gtouming.itemsync.domain.model.TriggerType;
 import github.gtouming.itemsync.platform.desktop.DesktopConfig;
 import github.gtouming.itemsync.platform.desktop.DesktopGroup;
 import github.gtouming.itemsync.platform.desktop.NioDirectoryWatcher;
-import github.gtouming.itemsync.platform.desktop.ProcessWatcher;
 import github.gtouming.itemsync.store.blob.BlobStore;
 import github.gtouming.itemsync.store.blob.FileSystemBlobStore;
 import github.gtouming.itemsync.store.metadata.GroupDataReset;
@@ -204,17 +203,6 @@ public final class DesktopService implements AutoCloseable {
                     engine.onDirectoryChanged(triggerId);
                 }
             }));
-            for (Trigger trigger : triggers) {
-                if (!trigger.enabled()) {
-                    continue;
-                }
-                TriggerConfig triggerConfig = TriggerConfigCodec.decode(trigger.configJson());
-                if (triggerConfig instanceof TriggerConfig.ProcessEvent process) {
-                    Consumer<String> callback = executable -> engine.onProcessEvent(trigger.id());
-                    watchers.add(new ProcessWatcher(process.executables(), callback, callback,
-                            Duration.ofSeconds(2)));
-                }
-            }
         } catch (Exception e) {
             watchers.forEach(DesktopService::closeQuietly);
             engine.close();
@@ -354,38 +342,15 @@ public final class DesktopService implements AutoCloseable {
                      String remoteTrust) {}
 
     /**
-     * Freezes new runs of one group and reports whether its current run has settled. The
-     * group keeps serving its peers until {@link #finishRemoval} closes it, so a removal that
-     * is cancelled or fails leaves the group exactly as it was.
-     */
-    public GroupRuntime.RemovalState requestManagementRemoval(GroupId groupId) {
-        GroupRuntime runtime = groupRuntimes().get(groupId);
-        return runtime == null ? GroupRuntime.RemovalState.NONE : runtime.requestRemoval();
-    }
-
-    /** Reads the removal state of one group without starting a removal. */
-    public GroupRuntime.RemovalState removalStateOf(GroupId groupId) {
-        GroupRuntime runtime = groupRuntimes().get(groupId);
-        return runtime == null ? GroupRuntime.RemovalState.NONE : runtime.removalState();
-    }
-
-    /** Undoes a pending removal so the group accepts runs again. */
-    public void cancelManagementRemoval(GroupId groupId) {
-        GroupRuntime runtime = groupRuntimes().get(groupId);
-        if (runtime != null) runtime.cancelRemoval();
-    }
-
-    /**
      * Closes one group and drops it from the running device and the persisted configuration.
-     * The caller must have seen {@link GroupRuntime.RemovalState#READY}; deleting while a run
-     * is in flight would fight that run for the shared metadata store.
+     * Refuses deletion while a sync run is currently in flight.
      */
-    synchronized void finishManagementRemoval(GroupId groupId) throws IOException {
+    synchronized void deleteGroup(GroupId groupId) throws IOException {
         if (closed) throw new IOException("the desktop service is closed");
         GroupSession session = sessionsByGroup.get(groupId);
         GroupRuntime runtime = groupRuntimes().get(groupId);
         if (session == null || runtime == null) throw new IllegalArgumentException("Unknown group");
-        if (runtime.removalState() != GroupRuntime.RemovalState.READY) {
+        if (runtime.isRunning()) {
             throw new IOException("the sync group still has a run in flight");
         }
         Map<GroupId, GroupSession> remaining = new LinkedHashMap<>(sessionsByGroup);

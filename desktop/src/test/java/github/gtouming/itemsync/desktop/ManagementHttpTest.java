@@ -592,15 +592,6 @@ class ManagementHttpTest {
             assertTrue(JsonParser.parseString(one.body()).isJsonArray());
 
             assertEquals(200, post(http, "/sync/all", "", session).statusCode());
-
-            // A frozen group refuses manual sync instead of running behind the removal.
-            assertEquals("READY", JsonParser.parseString(
-                    post(http, "/groups/" + groupA.value() + "/removal", "request", session).body())
-                    .getAsJsonObject().get("state").getAsString());
-            assertEquals(409, post(http, "/groups/" + groupA.value() + "/sync", "", session).statusCode());
-            // The other group still syncs while A is frozen.
-            assertEquals(200, post(http, "/groups/" + groupB.value() + "/sync", "", session).statusCode());
-            post(http, "/groups/" + groupA.value() + "/removal", "cancel", session);
         }
     }
 
@@ -629,30 +620,9 @@ class ManagementHttpTest {
             service.storeManagementDevice(groupA, "device-a", "%064x".formatted(1L));
             service.storeManagementDevice(groupB, "device-b", "%064x".formatted(2L));
 
-            String removal = "/groups/" + groupA.value() + "/removal";
             String delete = "/groups/" + groupA.value() + "/delete";
-            assertEquals(401, post(http, removal, "request", null).statusCode());
             assertEquals(401, post(http, delete, "", null).statusCode());
-            assertEquals(404, post(http, "/groups/missing1/removal", "request", session).statusCode());
             assertEquals(404, post(http, "/groups/missing1/delete", "", session).statusCode());
-
-            // Never asked for the removal state: deleting a live group must be refused.
-            assertEquals(409, post(http, delete, "", session).statusCode());
-
-            var freeze = post(http, removal, "request", session);
-            assertEquals(200, freeze.statusCode());
-            assertEquals("READY", JsonParser.parseString(freeze.body()).getAsJsonObject()
-                    .get("state").getAsString());
-            // Freezing stops new runs of that group.
-            assertThrows(java.io.IOException.class, () -> service.syncNow(groupA));
-
-            // Cancelling restores the group.
-            assertEquals("NONE", JsonParser.parseString(post(http, removal, "cancel", session).body())
-                    .getAsJsonObject().get("state").getAsString());
-            service.syncNow(groupA);
-
-            assertEquals("READY", JsonParser.parseString(post(http, removal, "request", session).body())
-                    .getAsJsonObject().get("state").getAsString());
             assertEquals(204, post(http, delete, "", session).statusCode());
 
             var groups = JsonParser.parseString(post(http, "/groups", "", session).body()).getAsJsonArray();

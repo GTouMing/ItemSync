@@ -112,53 +112,11 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     private volatile LogicalClock clock = LogicalClock.ZERO;
     private volatile IOException lastError;
 
-    public enum RemovalState { NONE, WAITING, READY, SYNC_FAILED }
-
-    private volatile RemovalState removal = RemovalState.NONE;
     private boolean running;
-    private boolean runFailed;
     private volatile boolean closed;
-    /** When the current removal request was made, so a stuck run cannot freeze the group. */
-    private volatile long removalRequestedAt;
-    /** A removal that waits this long is dropped, because the run it waited for is stuck. */
-    private static final java.time.Duration REMOVAL_TIMEOUT = java.time.Duration.ofMinutes(10);
 
-    /** Freezes new runs immediately; an already admitted run keeps its nested work. */
-    public synchronized RemovalState requestRemoval() {
-        if (closed) throw new IllegalStateException("the sync group is closed");
-        // A WAITING request whose run never ends, and a READY or SYNC_FAILED decision nobody
-        // came back to finish, both lapse: keeping them would leave the group frozen forever.
-        if (removal != RemovalState.NONE && expired()) {
-            removal = RemovalState.NONE;
-            removalRequestedAt = 0;
-        }
-        if (removal == RemovalState.NONE) {
-            removal = running ? RemovalState.WAITING : RemovalState.READY;
-            removalRequestedAt = System.nanoTime();
-        }
-        return removal;
-    }
-
-    private boolean expired() {
-        return removalRequestedAt != 0
-                && System.nanoTime() - removalRequestedAt > REMOVAL_TIMEOUT.toNanos();
-    }
-
-    public synchronized void cancelRemoval() {
-        removal = RemovalState.NONE;
-        removalRequestedAt = 0;
-    }
-
-    /**
-     * Reads the state without starting a removal. An expired WAITING reports NONE, so a caller
-     * asking "is this group still frozen?" is not told yes by a request that has lapsed.
-     */
-    public synchronized RemovalState removalState() {
-        if (removal != RemovalState.NONE && expired()) {
-            removal = RemovalState.NONE;
-            removalRequestedAt = 0;
-        }
-        return removal;
+    public synchronized boolean isRunning() {
+        return running;
     }
 
     public GroupRuntime(GroupId groupId, String displayName, Path root, DeviceContext device)
@@ -306,22 +264,12 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
                     requireAcceptingRuns();
                     running = true;
                     admitted = true;
-                    runFailed = false;
                 }
             }
             return work.run();
-        } catch (IOException | RuntimeException failure) {
-            if (nested || admitted) runFailed = true;
-            throw failure;
         } finally {
             if (admitted) {
                 synchronized (this) {
-                    if (removal == RemovalState.WAITING) {
-                        removal = runFailed ? RemovalState.SYNC_FAILED : RemovalState.READY;
-                        // Stamp the settled state too: a page that never comes back must not
-                        // leave the group frozen on a decision nobody is going to finish.
-                        removalRequestedAt = System.nanoTime();
-                    }
                     running = false;
                 }
             }
@@ -330,7 +278,7 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     }
 
     private void requireAcceptingRuns() throws IOException {
-        if (closed || removal != RemovalState.NONE) throw new IOException("sync group is not accepting runs");
+        if (closed) throw new IOException("sync group is closed");
     }
 
     public <T> T readSerialized(java.util.function.Supplier<T> work) {
@@ -383,7 +331,6 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     public void close() {
         synchronized (this) {
             closed = true;
-            removal = RemovalState.NONE;
         }
         for (PeerLink link : Compat.copyList(peers.values())) {
             link.remote.close();
@@ -406,7 +353,7 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
             return;
         }
         PeerLink link = peersByFingerprint.get(connection.peerFingerprint());
-        boolean accepted = !closed && removal == RemovalState.NONE && link != null && notify.groupId().equals(groupId);
+        boolean accepted = !closed && link != null && notify.groupId().equals(groupId);
         sendAck(connection, notify.runId(), accepted, accepted ? 0 : -1);
         if (!accepted) {
             return;
@@ -425,7 +372,7 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
                 return Compat.list();
             });
         } catch (IOException e) {
-            if (!closed && removal == RemovalState.NONE) lastError = e;
+            if (!closed) lastError = e;
         }
     }
 
@@ -477,7 +424,6 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
                     VersionVector.empty()))));
             return true;
         } catch (IOException e) {
-            runFailed = true;
             lastError = e;
             return false;
         }

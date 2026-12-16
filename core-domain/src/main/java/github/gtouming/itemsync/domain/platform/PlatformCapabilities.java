@@ -11,7 +11,6 @@ public final class PlatformCapabilities {
             PlatformCapability.TRAY_UI,
             PlatformCapability.AUTOSTART,
             PlatformCapability.DIRECTORY_WATCH,
-            PlatformCapability.PROCESS_WATCH,
             PlatformCapability.ALARM_SCHEDULING,
             PlatformCapability.LONG_PATH_SUPPORT));
 

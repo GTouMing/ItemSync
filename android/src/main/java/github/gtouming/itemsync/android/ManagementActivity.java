@@ -221,16 +221,6 @@ public final class ManagementActivity extends ComponentActivity {
                     stopService(new Intent(this, SyncForegroundService.class));
                     yield session.removeGroup(token, groupOf(path), getApplicationContext());
                 }
-                if (path.matches("/groups/[a-z0-9]{8}/removal")) {
-                    if (!session.isAuthorized(token)) yield new ManagementSession.Reply(401);
-                    // Stopping the service is what makes deletion safe here, so "request"
-                    // does exactly that and reports readiness straight away; "cancel" is a
-                    // no-op because the service restart covers it.
-                    if ("request".equals(body) && SyncForegroundService.isRunning()) {
-                        stopService(new Intent(this, SyncForegroundService.class));
-                    }
-                    yield new ManagementSession.Reply(200, java.util.Map.of("state", "READY"));
-                }
                 if (path.matches("/devices/[a-z0-9]{8}/[A-Za-z0-9-]{1,64}/trust")) {
                     String[] parts = path.split("/");
                     yield session.setTrust(token, parts[2], parts[3], "true".equals(body),

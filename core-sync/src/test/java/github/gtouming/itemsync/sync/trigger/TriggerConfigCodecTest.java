@@ -8,7 +8,6 @@ import java.time.ZoneId;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class TriggerConfigCodecTest {
@@ -33,16 +32,9 @@ class TriggerConfigCodecTest {
     }
 
     @Test
-    void roundTripsProcessEventAndNormalizesExecutables() {
-        TriggerConfig.ProcessEvent process = new TriggerConfig.ProcessEvent(
-                Set.of("Code.exe"), true, false);
-
-        TriggerConfig decoded = TriggerConfigCodec.decode(TriggerConfigCodec.encode(process));
-
-        TriggerConfig.ProcessEvent event = assertInstanceOf(TriggerConfig.ProcessEvent.class, decoded);
-        assertEquals(Set.of("code.exe"), event.executables());
-        assertEquals(true, event.onStart());
-        assertEquals(false, event.onStop());
+    void rejectsProcessEventType() {
+        assertThrows(IllegalArgumentException.class,
+                () -> TriggerConfigCodec.decode("{\"type\":\"process\",\"executables\":[\"code.exe\"],\"onStart\":true,\"onStop\":false}"));
     }
 
     @Test

@@ -6,7 +6,7 @@ import { devicePage, deviceRows, writeTrust } from './devices.js';
 import { trustControl, trustSummary } from './trust.js';
 import { runSync, syncControl } from './sync.js';
 import { readConflicts, writeResolution, conflictPage, conflictControl, resolutions } from './conflicts.js';
-import { writeRemoval, deleteGroup, removalControl } from './removal.js';
+import { deleteGroup, removalControl } from './removal.js';
 import { androidManagement } from './android-management.js';
 import './style.css';
 
@@ -272,7 +272,6 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
   } });
 
   const removal = removalControl({
-    removal: (group, action) => writeRemoval(api, group, action),
     remove: group => deleteGroup(api, group),
     onExpired: () => hide('locked')
   });
@@ -303,7 +302,7 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
   }
   async function retryRemoval() {
     if (!serverTools || !previous) return;
-    return removal.begin(previous);
+    return confirmDelete();
   }
   async function cancelRemoval() {
     if (!serverTools) return;
@@ -311,8 +310,6 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
   }
   async function confirmDelete() {
     if (!serverTools) return;
-    // 用户已回答确认：此时才冻结该组，并向服务端发出请求。
-    if (removal.asking.value) return removal.begin(removal.group.value);
     const group = removal.group.value;
     const { outcome } = await removal.confirm();
     if (outcome === 'deleted' && group) forgetGroup(group);
