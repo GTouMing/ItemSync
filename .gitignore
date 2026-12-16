@@ -43,6 +43,7 @@ local.properties
 .dart_tool/
 .packages
 pubspec.lock
+.itemsync_data/
 app/build/
 app/.flutter-plugins
 app/.flutter-plugins-dependencies
