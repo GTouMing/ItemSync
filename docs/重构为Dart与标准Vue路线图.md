@@ -59,18 +59,21 @@ web/                      # 标准 Vue 3 + Vite 课程设计演示端（阶段�
 
 ### 2.2 分步实施顺序
 
-1. **纯 Dart 核心引擎（`packages/itemsync_core`）**
-   - 领域模型、身份标识、规范化路径与 `.isignore` 规则。
-   - SQLite 元数据存储（`sqlite3`）与文件系统 CAS Blob 存储、版本历史与恢复。
-   - 本地扫描、双向同步规划、冲突副本生成与安全落地。
-   - 触发器调度（手动、定时闹钟、目录变更防抖）。
-   - 补齐与原 Java 版等价的 `dart test` 核心契约与同步测试。
-2. **纯 Dart 网络、发现与安全层**
-   - 自签名证书生成、SHA-256 指纹固定（`SecureSocket` + `onBadCertificate`）与成对信任校验。
-   - 帧编解码协议与分块文件传输。
-   - 局域网 UDP 组播 / mDNS 发现与在线状态跟踪。
-   - 本机密码哈希、会话令牌管理与 `dart:io` 本地回环 HTTP 管理服务（与阶段一固化的管理接口契约一致）。
-3. **Flutter 主交互端（`app/`）**
+1. **纯 Dart 核心引擎（`packages/itemsync_core`，已完成）**
+   - [x] 领域模型、身份标识、规范化路径与 `.isignore` 规则。
+   - [x] SQLite 元数据存储（`sqlite3`）与文件系统 CAS Blob 存储、版本历史与恢复。
+   - [x] 本地扫描、双向同步规划、冲突副本生成与安全落地。
+   - [x] 触发器调度（手动、定时闹钟、目录变更防抖）。
+   - [x] 补齐与原 Java 版等价的 `dart test` 核心契约与同步测试。
+2. **纯 Dart 网络、发现、节点编排与管理服务（已完成）**
+   - [x] TLS + SHA-256 证书指纹固定（`SecureSocket` + `onBadCertificate`）与成对信任校验。
+   - [x] 帧编解码协议与分块文件传输（`SyncTransportServer` / `SocketRemotePeer`）。
+   - [x] 局域网 UDP 组播发现（`LanDiscovery`）与在线状态跟踪（`PresenceTracker`）。
+   - [x] 本机密码哈希（PBKDF2-HMAC-SHA256）、会话令牌管理、`ItemSyncNode`、`LocalManagementBackend` 与 `ManagementHttpServer`（对齐 [管理接口契约.md](管理接口契约.md)）。
+   - [x] 双节点端到端同步、冲突解决、版本恢复与 HTTP 管理集成测试。
+3. **渐进移除旧 Java/Gradle 目录（待执行）**
+   - [ ] 在 `v2-dart` 上移除旧 Java/Gradle 模块（`master` 分支完整保留阶段一 Java 基线）。
+4. **Flutter 主交互端（`app/`，待执行）**
    - 桌面宽屏双栏 + 移动单栏响应式界面：解锁/设置密码、同步组管理、设备在线与双向信任、立即同步、冲突处理、版本历史恢复、同步规则、本机设置。
    - Windows 集成：系统托盘（打开窗口/全部同步/退出）、开机自启、锁屏撤销管理会话、关闭窗口后台常驻。
    - Android 集成：极薄原生 Kotlin/Java 层提供 `SyncForegroundService` 前台保活、`WifiManager.MulticastLock` 组播锁、存储权限与系统锁屏广播。
