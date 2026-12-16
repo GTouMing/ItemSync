@@ -132,10 +132,6 @@ public final class TriggerEngine implements AutoCloseable {
         onCondition(id);
     }
 
-    public void onProcessEvent(TriggerId id) {
-        onCondition(id);
-    }
-
     public void executeNow(TriggerId id) {
         execute(id);
     }

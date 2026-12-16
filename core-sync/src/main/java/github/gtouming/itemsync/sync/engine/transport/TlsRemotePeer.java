@@ -103,7 +103,7 @@ public final class TlsRemotePeer implements RemotePeer, FrameHandler, AutoClosea
     }
 
     @Override
-    public ManifestSnapshot manifest(GroupId groupId, long sinceSequence) throws IOException {
+    public List<ManifestEntry> manifest(GroupId groupId) throws IOException {
         ManifestCollector collector = new ManifestCollector(timeout);
         synchronized (manifestLock) {
             if (manifestCollector != null) {
@@ -114,7 +114,7 @@ public final class TlsRemotePeer implements RemotePeer, FrameHandler, AutoClosea
         try {
             connection().send(new Frame(FrameType.MANIFEST_REQUEST,
                     FramePayloads.encodeManifestRequest(new ManifestRequest(
-                            groupId, VersionVector.empty(), sinceSequence, null))));
+                            groupId, VersionVector.empty(), null))));
             return collector.await();
         } finally {
             synchronized (manifestLock) {
@@ -236,7 +236,7 @@ public final class TlsRemotePeer implements RemotePeer, FrameHandler, AutoClosea
         private static final long POLL_MILLIS = 200;
 
         private final List<ManifestEntry> entries = new ArrayList<>();
-        private final CompletableFuture<ManifestSnapshot> future = new CompletableFuture<>();
+        private final CompletableFuture<List<ManifestEntry>> future = new CompletableFuture<>();
         private final long timeoutMillis;
         private volatile long lastActivityNanos = System.nanoTime();
 
@@ -255,14 +255,14 @@ public final class TlsRemotePeer implements RemotePeer, FrameHandler, AutoClosea
                         + ", received " + entries.size()));
                 return;
             }
-            future.complete(new ManifestSnapshot(Compat.copyList(entries), end.sequence()));
+            future.complete(Compat.copyList(entries));
         }
 
         private void fail(IOException failure) {
             future.completeExceptionally(failure);
         }
 
-        private ManifestSnapshot await() throws IOException {
+        private List<ManifestEntry> await() throws IOException {
             long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
             while (true) {
                 try {

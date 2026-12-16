@@ -84,7 +84,7 @@ val packageApp = tasks.register<Exec>("packageApp") {
 
 val webDir = rootProject.layout.projectDirectory.dir("web")
 val webBuild = webDir.dir("build")
-val managementFiles = listOf("live.js", "live.css", "live.html", "navigation.js",
+val managementFiles = listOf("live.js", "live.css", "live.html",
     "LUCIDE-LICENSE.txt", "VUE-LICENSE.txt", "live.js.LEGAL.txt")
 val buildManagementWeb = tasks.register<Exec>("buildManagementWeb") {
     workingDir(webDir)

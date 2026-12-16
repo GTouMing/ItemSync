@@ -6,7 +6,7 @@ import { devicePage, deviceRows, writeTrust } from './devices.js';
 import { trustControl, trustSummary } from './trust.js';
 import { runSync, syncControl } from './sync.js';
 import { readConflicts, writeResolution, conflictPage, conflictControl, resolutions } from './conflicts.js';
-import { writeRemoval, deleteGroup, removalControl } from './removal.js';
+import { deleteGroup, removalControl } from './removal.js';
 import { androidManagement } from './android-management.js';
 import './style.css';
 
@@ -97,45 +97,9 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
     finally { if (current === draft) editing.value = false; }
   }
   let token = '', epoch = 0, previous = null, timer;
-  const workers = android ? undefined : navigator.serviceWorker, tab = android ? null : crypto.randomUUID();
   let departed = false;
-  function donate(event) {
-    if (event.source === workers.controller && event.data === 'management-donor')
-      event.ports[0]?.postMessage(!departed && token ? { token, tab, group: previous } : null);
-  }
-  function arrival(controller, oldTab) {
-    return new Promise(resolve => {
-      const { port1, port2 } = new MessageChannel();
-      function finish(value) { clearTimeout(timeout); port1.close(); resolve(value); }
-      const timeout = setTimeout(() => finish(null), 1500);
-      port1.onmessage = e => finish(e.data);
-      controller.postMessage({ type: 'management-arrival', tab: oldTab }, [port2]);
-    });
-  }
   const release = key => (android ? androidPort.request('/release', key) : fetch('/release', { method: 'POST', credentials: 'omit',
     headers: { 'X-ItemSync-Session': key }, keepalive: true })).catch(() => {});
-  async function start() {
-    const oldTab = performance.getEntriesByType('navigation')[0]?.type === 'reload' ? history.state?.itemSyncTab : null;
-    history.replaceState({ itemSyncTab: tab }, '');
-    try {
-      if (workers) {
-        workers.addEventListener('message', donate);
-        const controller = workers.controller;
-        await workers.register('/navigation.js');
-        const handoff = controller && await arrival(controller, oldTab);
-        if (handoff && !departed) {
-          const r = await fetch('/claim', { method: 'POST', credentials: 'omit', cache: 'no-store',
-            headers: { 'X-ItemSync-Session': handoff.ticket }, signal: AbortSignal.timeout(12000) });
-          if (r.ok) {
-            const issued = await r.text();
-            if (departed) { release(issued); return; }
-            token = issued; previous = handoff.group;
-          } else if (r.status !== 401) throw r;
-        }
-      }
-    } catch (cause) { if (!departed) { hide('uncertain'); error.value = failure('检查页面授权', cause); } return; }
-    if (!departed) visible();
-  }
   function failure(stage, cause) {
     if (cause?.name === 'TimeoutError') return `${stage}：等待本机服务响应超时`;
     if (cause instanceof Response) return `${stage}：本机服务返回 HTTP ${cause.status}`;
@@ -272,7 +236,6 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
   } });
 
   const removal = removalControl({
-    removal: (group, action) => writeRemoval(api, group, action),
     remove: group => deleteGroup(api, group),
     onExpired: () => hide('locked')
   });
@@ -303,7 +266,7 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
   }
   async function retryRemoval() {
     if (!serverTools || !previous) return;
-    return removal.begin(previous);
+    return confirmDelete();
   }
   async function cancelRemoval() {
     if (!serverTools) return;
@@ -311,8 +274,6 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
   }
   async function confirmDelete() {
     if (!serverTools) return;
-    // 用户已回答确认：此时才冻结该组，并向服务端发出请求。
-    if (removal.asking.value) return removal.begin(removal.group.value);
     const group = removal.group.value;
     const { outcome } = await removal.confirm();
     if (outcome === 'deleted' && group) forgetGroup(group);
@@ -419,13 +380,13 @@ createApp({ render, components: { Layers, Folder, Monitor, Smartphone, Laptop, N
     hide('locked');
   }
   function restored(event) { if (event.persisted) { departed = false; visible(); } }
-  onMounted(async () => {
+  onMounted(() => {
     window.addEventListener('pagehide', leave); window.addEventListener('pageshow', restored);
     if (android) return;
     window.addEventListener('blur', blur); window.addEventListener('focus', focus);
-    await start(); document.addEventListener('visibilitychange', visible);
+    visible(); document.addEventListener('visibilitychange', visible);
   });
-  onUnmounted(() => { workers?.removeEventListener('message', donate); document.removeEventListener('visibilitychange', visible);
+  onUnmounted(() => { document.removeEventListener('visibilitychange', visible);
     window.removeEventListener('blur', blur); window.removeEventListener('focus', focus);
     window.removeEventListener('pagehide', leave); window.removeEventListener('pageshow', restored); leave(); androidPort?.close(); });
   return { live: true, android, form, name, groupId, root, editing, begin, pick, add, scenario, password, error, busy, enter, retry, select, refresh, groups, pageState, deleted,

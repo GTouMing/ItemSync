@@ -37,24 +37,6 @@ public final class FramePayloads {
     private FramePayloads() {
     }
 
-    public static byte[] encodeHello(Hello hello) {
-        JsonObject json = new JsonObject();
-        json.addProperty("nodeId", hello.nodeId().value());
-        json.addProperty("protocolVersion", hello.protocolVersion());
-        json.addProperty("groupId", hello.groupId().value());
-        json.addProperty("certificateFingerprint", hello.certificateFingerprint());
-        return toBytes(json);
-    }
-
-    public static Hello decodeHello(byte[] payload) {
-        JsonObject json = parseObject(payload);
-        return new Hello(
-                NodeId.of(string(json, "nodeId")),
-                integer(json, "protocolVersion"),
-                string(json, "certificateFingerprint"),
-                GroupId.parse(string(json, "groupId")));
-    }
-
     public static byte[] encodePing(Ping ping) {
         JsonObject json = new JsonObject();
         json.addProperty("nonce", ping.nonce());
@@ -188,7 +170,6 @@ public final class FramePayloads {
         JsonObject json = new JsonObject();
         json.addProperty("groupId", request.groupId().value());
         json.add("since", vectorToJson(request.since()));
-        json.addProperty("sinceSequence", request.sinceSequence());
         if (request.ignoreHash() != null) {
             json.addProperty("ignoreHash", request.ignoreHash());
         }
@@ -200,7 +181,6 @@ public final class FramePayloads {
         return new ManifestRequest(
                 GroupId.parse(string(json, "groupId")),
                 vectorFromJson(object(json, "since")),
-                optionalNumber(json, "sinceSequence"),
                 optionalString(json, "ignoreHash"));
     }
 
@@ -233,13 +213,12 @@ public final class FramePayloads {
     public static byte[] encodeManifestEnd(ManifestEnd end) {
         JsonObject json = new JsonObject();
         json.addProperty("totalEntries", end.totalEntries());
-        json.addProperty("sequence", end.sequence());
         return toBytes(json);
     }
 
     public static ManifestEnd decodeManifestEnd(byte[] payload) {
         JsonObject json = parseObject(payload);
-        return new ManifestEnd(integer(json, "totalEntries"), optionalNumber(json, "sequence"));
+        return new ManifestEnd(integer(json, "totalEntries"));
     }
 
     private static byte[] toBytes(JsonObject json) {

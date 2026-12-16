@@ -31,16 +31,9 @@ class DesktopConfigTest {
 
     @Test
     void loadsConfiguration() throws Exception {
-        Path root = temp.resolve("root");
-        Files.createDirectories(root);
-        Properties properties = new Properties();
-        properties.setProperty("root", root.toString());
-        properties.setProperty("group", "group001");
-        properties.setProperty("root-id", "root-1");
-        properties.setProperty("port", "47800");
-        properties.setProperty("launch-command", "C:\\Apps\\ItemSync.exe");
-        properties.setProperty("debounce-seconds", "5");
-        writeProperties(temp.resolve(DesktopConfig.FILE_NAME), properties);
+        Path root = Files.createDirectories(temp.resolve("root"));
+        DesktopConfig.create(temp, root, GroupId.parse("group001"),
+                47800, "C:\\Apps\\ItemSync.exe", Duration.ofSeconds(5));
 
         DesktopConfig config = DesktopConfig.load(temp);
 
@@ -53,35 +46,15 @@ class DesktopConfigTest {
     }
 
     @Test
-    void migratesTheLegacySingleGroupIntoTheGroupList() throws Exception {
-        Path root = Files.createDirectories(temp.resolve("root"));
-        writeProperties(temp.resolve(DesktopConfig.FILE_NAME), legacyProperties(root, "group001"));
+    void loadsEmptyGroupListWhenGroupsFileIsAbsent() throws Exception {
+        Properties properties = new Properties();
+        properties.setProperty("port", "47800");
+        writeProperties(temp.resolve(DesktopConfig.FILE_NAME), properties);
 
         DesktopConfig config = DesktopConfig.load(temp);
 
-        assertEquals(1, config.groups().size());
-        DesktopGroup migrated = config.groups().get(0);
-        assertEquals(GroupId.parse("group001"), migrated.id());
-        assertEquals(root.toAbsolutePath(), migrated.root());
-        assertEquals("group001", migrated.name(),
-                "a migrated group without a name should fall back to its id");
-
-        Properties written = readProperties(temp.resolve(DesktopConfig.GROUPS_FILE_NAME));
-        assertEquals("1", written.getProperty("group.count"));
-        assertEquals("group001", written.getProperty("group.1.id"));
-        assertEquals(root.toAbsolutePath().toString(), written.getProperty("group.1.root"));
-
-        assertEquals(config.groups(), DesktopConfig.load(temp).groups(),
-                "the migrated group list is not stable across reloads");
-    }
-
-    @Test
-    void rejectsMissingRequiredKeys() throws Exception {
-        Properties properties = new Properties();
-        properties.setProperty("group", "group001");
-        writeProperties(temp.resolve(DesktopConfig.FILE_NAME), properties);
-
-        assertThrows(IllegalArgumentException.class, () -> DesktopConfig.load(temp));
+        assertTrue(config.groups().isEmpty());
+        assertEquals(47800, config.port());
     }
 
     @Test
@@ -104,43 +77,6 @@ class DesktopConfigTest {
     }
 
     @Test
-    void changingGroupPreservesRootPortAndLaunchCommand() throws Exception {
-        Path root = temp.resolve("root");
-        DesktopConfig created = DesktopConfig.create(temp, root, GroupId.parse("group001"),
-                47900, "C:\\Apps\\ItemSync.exe", Duration.ofSeconds(10));
-
-        DesktopConfig changed = DesktopConfig.changeGroup(temp, GroupId.parse("group002"));
-
-        assertEquals("group002", changed.group().value());
-        assertEquals(created.root(), changed.root());
-        assertEquals(47900, changed.port());
-        assertEquals("C:\\Apps\\ItemSync.exe", changed.launchCommand());
-        assertEquals(10, changed.debounce().toSeconds());
-        assertEquals(1, changed.groups().size());
-        assertEquals("group002", DesktopConfig.load(temp).group().value());
-    }
-
-    @Test
-    void legacyPeerKeysAreIgnored() throws Exception {
-        Path root = temp.resolve("root");
-        Files.createDirectories(root);
-        Properties properties = new Properties();
-        properties.setProperty("root", root.toString());
-        properties.setProperty("group", "group001");
-        properties.setProperty("root-id", "root-1");
-        properties.setProperty("port", "47800");
-        properties.setProperty("expect", "peer-fingerprint");
-        properties.setProperty("peers", "127.0.0.1:47801:fp-b,127.0.0.1:47802:fp-c");
-        writeProperties(temp.resolve(DesktopConfig.FILE_NAME), properties);
-
-        DesktopConfig config = DesktopConfig.load(temp);
-
-        assertEquals("group001", config.group().value());
-        assertEquals(47800, config.port());
-        assertEquals(root.toAbsolutePath(), config.root());
-    }
-
-    @Test
     void createDoesNotWriteLegacyKeys() throws Exception {
         DesktopConfig.create(temp, temp.resolve("root"), GroupId.random(),
                 47900, "", Duration.ofSeconds(10));
@@ -149,20 +85,12 @@ class DesktopConfigTest {
 
         assertFalse(properties.containsKey("expect"));
         assertFalse(properties.containsKey("peers"));
+        assertFalse(properties.containsKey("group"));
+        assertFalse(properties.containsKey("root"));
     }
 
     @Test
-    void rejectsRootContainingDataDirectory() throws Exception {
-        Properties properties = new Properties();
-        properties.setProperty("root", temp.toString());
-        properties.setProperty("group", "group001");
-        writeProperties(temp.resolve(DesktopConfig.FILE_NAME), properties);
-
-        assertThrows(IllegalArgumentException.class, () -> DesktopConfig.load(temp));
-    }
-
-    @Test
-    void persistsEveryGroupAndKeepsTheFirstGroupForSingleGroupCallers() throws Exception {
+    void persistsEveryGroup() throws Exception {
         Path rootA = Files.createDirectories(temp.resolve("root-a"));
         Path rootB = Files.createDirectories(temp.resolve("root-b"));
         DesktopGroup first = new DesktopGroup(GroupId.parse("group001"), "工作", rootA);
@@ -180,34 +108,6 @@ class DesktopConfigTest {
         assertEquals("工作", reloaded.groups().get(0).name(),
                 "the local group name was not persisted");
         assertEquals(47901, reloaded.port());
-
-        Properties legacy = readProperties(temp.resolve(DesktopConfig.FILE_NAME));
-        assertEquals("group001", legacy.getProperty("group"),
-                "the legacy keys must still describe the first group");
-        assertEquals(rootA.toAbsolutePath().normalize().toString(),
-                legacy.getProperty("root"));
-    }
-
-    @Test
-    void theGroupFileWinsOverTheLegacyKeys() throws Exception {
-        Path rootA = Files.createDirectories(temp.resolve("root-a"));
-        Path rootB = Files.createDirectories(temp.resolve("root-b"));
-        DesktopConfig.create(temp, List.of(
-                new DesktopGroup(GroupId.parse("group001"), "a", rootA),
-                new DesktopGroup(GroupId.parse("group002"), "b", rootB)),
-                PORT, "", Duration.ofSeconds(30));
-
-        Properties legacy = new Properties();
-        legacy.setProperty("root", rootB.toString());
-        legacy.setProperty("group", "group009");
-        legacy.setProperty("port", "47800");
-        writeProperties(temp.resolve(DesktopConfig.FILE_NAME), legacy);
-
-        DesktopConfig reloaded = DesktopConfig.load(temp);
-
-        assertEquals(List.of(GroupId.parse("group001"), GroupId.parse("group002")),
-                reloaded.groups().stream().map(DesktopGroup::id).toList());
-        assertEquals("group001", reloaded.group().value());
     }
 
     @Test

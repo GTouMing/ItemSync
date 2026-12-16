@@ -120,9 +120,9 @@ class TlsRemotePeerTest {
 
         try (TlsTransportServer server = startServer(manifest);
              TlsRemotePeer peer = connect(server)) {
-            ManifestSnapshot fetched = peer.manifest(GROUP, 0L);
+            List<ManifestEntry> fetched = peer.manifest(GROUP);
 
-            assertEquals(paths(manifest), paths(fetched.entries()));
+            assertEquals(paths(manifest), paths(fetched));
             try (InputStream in = peer.openBlob(hash)) {
                 assertArrayEquals(content, in.readAllBytes());
             }
@@ -135,7 +135,7 @@ class TlsRemotePeerTest {
         List<ManifestEntry> manifest = a.reconcile();
         AtomicReference<GroupId> serverSideGroup = new AtomicReference<>();
         RemoteSyncServer delegate = new RemoteSyncServer(GROUP,
-                (groupId, since) -> new ManifestSnapshot(manifest, 0L), BlobSources.of(a.blobs));
+                groupId -> manifest, BlobSources.of(a.blobs));
         FrameHandler handler = (connection, frame) -> {
             serverSideGroup.compareAndSet(null, connection.requestedGroup().orElse(null));
             delegate.onFrame(connection, frame);
@@ -146,7 +146,7 @@ class TlsRemotePeerTest {
                         Map.of(GROUP, Set.of(clientIdentity.fingerprint()))), 0, handler)) {
             server.start();
             try (TlsRemotePeer peer = connect(server)) {
-                peer.manifest(GROUP, 0L);
+                peer.manifest(GROUP);
 
                 assertEquals(GROUP, serverSideGroup.get(),
                         "the server could not read the SNI group of the sync connection");
@@ -174,7 +174,7 @@ class TlsRemotePeerTest {
                 connection.send(page(manifest.subList(second, manifest.size())));
                 connection.send(new Frame(FrameType.MANIFEST_END,
                         FramePayloads.encodeManifestEnd(
-                                new ManifestEnd(manifest.size(), 0L))));
+                                new ManifestEnd(manifest.size()))));
             }
         };
 
@@ -185,9 +185,9 @@ class TlsRemotePeerTest {
                     "127.0.0.1", server.port(), clientIdentity,
                     serverIdentity.fingerprint(), GROUP, NODE_A, temp.resolve("downloads"),
                     Duration.ofMillis(800), Duration.ZERO)) {
-                ManifestSnapshot snapshot = peer.manifest(GROUP, 0L);
+                List<ManifestEntry> snapshot = peer.manifest(GROUP);
 
-                assertEquals(manifest.size(), snapshot.entries().size());
+                assertEquals(manifest.size(), snapshot.size());
             }
         }
     }
@@ -221,7 +221,7 @@ class TlsRemotePeerTest {
 
     private TlsTransportServer startServer(List<ManifestEntry> manifest) throws IOException {
         RemoteSyncServer handler = new RemoteSyncServer(GROUP,
-                (groupId, since) -> new ManifestSnapshot(manifest, 0L), BlobSources.of(a.blobs));
+                groupId -> manifest, BlobSources.of(a.blobs));
         TlsTransportServer server = new TlsTransportServer(
                 serverIdentity, clientIdentity.fingerprint(), 0, handler);
         server.start();

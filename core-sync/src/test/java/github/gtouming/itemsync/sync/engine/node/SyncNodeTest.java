@@ -6,6 +6,7 @@ import github.gtouming.itemsync.domain.identity.NodeId;
 import github.gtouming.itemsync.store.blob.FileSystemBlobStore;
 import github.gtouming.itemsync.store.metadata.jdbc.JdbcMetadataStore;
 import github.gtouming.itemsync.sync.apply.PathResolvers;
+import github.gtouming.itemsync.sync.engine.group.GroupRuntime;
 import github.gtouming.itemsync.transport.net.TlsTransportClient;
 import github.gtouming.itemsync.transport.tls.PinnedTrustManager;
 import github.gtouming.itemsync.transport.tls.TlsIdentity;
@@ -48,8 +49,10 @@ class SyncNodeTest {
     private Path rootB;
     private JdbcMetadataStore storeA;
     private JdbcMetadataStore storeB;
-    private SyncNode a;
-    private SyncNode b;
+    private SyncDevice deviceA;
+    private SyncDevice deviceB;
+    private GroupRuntime a;
+    private GroupRuntime b;
 
     @BeforeAll
     static void createIdentities() {
@@ -66,22 +69,28 @@ class SyncNodeTest {
         storeA = JdbcMetadataStore.open("jdbc:sqlite:" + temp.resolve("a.db").toAbsolutePath());
         storeB = JdbcMetadataStore.open("jdbc:sqlite:" + temp.resolve("b.db").toAbsolutePath());
 
-        a = new SyncNode(NODE_A, GROUP, rootA, storeA, blobsA, PathResolvers.posix(),
-                identityA, DEVICE_A, identityB.fingerprint(), 0, temp.resolve("a-transfer"));
-        b = new SyncNode(NODE_B, GROUP, rootB, storeB, blobsB, PathResolvers.posix(),
-                identityB, DEVICE_B, identityA.fingerprint(), 0, temp.resolve("b-transfer"));
+        deviceA = new SyncDevice(NODE_A, DEVICE_A, identityA, storeA, blobsA, PathResolvers.posix(),
+                java.util.List.of(new SyncDevice.GroupConfig(GROUP, rootA,
+                        java.util.Set.of(identityB.fingerprint()))),
+                0, temp.resolve("a-transfer"), null);
+        deviceB = new SyncDevice(NODE_B, DEVICE_B, identityB, storeB, blobsB, PathResolvers.posix(),
+                java.util.List.of(new SyncDevice.GroupConfig(GROUP, rootB,
+                        java.util.Set.of(identityA.fingerprint()))),
+                0, temp.resolve("b-transfer"), null);
+        a = deviceA.group(GROUP);
+        b = deviceB.group(GROUP);
 
-        a.addPeer(NODE_B, "127.0.0.1", b.port(), identityB.fingerprint());
-        b.addPeer(NODE_A, "127.0.0.1", a.port(), identityA.fingerprint());
+        a.addPeer(NODE_B, "127.0.0.1", deviceB.port(), identityB.fingerprint());
+        b.addPeer(NODE_A, "127.0.0.1", deviceA.port(), identityA.fingerprint());
     }
 
     @AfterEach
     void tearDown() {
-        if (a != null) {
-            a.close();
+        if (deviceA != null) {
+            deviceA.close();
         }
-        if (b != null) {
-            b.close();
+        if (deviceB != null) {
+            deviceB.close();
         }
         if (storeA != null) {
             storeA.close();
@@ -103,22 +112,16 @@ class SyncNodeTest {
     }
 
     @Test
-    void secondSyncAdvancesThePullCursorByTheChangedItemsOnly() throws Exception {
+    void subsequentFileUpdateConvergesAcrossNodes() throws Exception {
         Files.writeString(rootA.resolve("one.txt"), "1", StandardCharsets.UTF_8);
         Files.writeString(rootA.resolve("two.txt"), "2", StandardCharsets.UTF_8);
         a.syncNow();
         await(() -> hasContent(rootB, "two.txt", "2"), "B receives initial files");
-        await(() -> storeB.cursors().pullSequence(GROUP, NODE_A) > 0,
-                "B initializes the pull cursor");
-
-        long before = storeB.cursors().pullSequence(GROUP, NODE_A);
 
         Files.writeString(rootA.resolve("one.txt"), "1-updated", StandardCharsets.UTF_8);
         a.syncNow();
 
         await(() -> hasContent(rootB, "one.txt", "1-updated"), "B receives the update");
-        await(() -> storeB.cursors().pullSequence(GROUP, NODE_A) == before + 1,
-                "B advances the pull cursor by one");
     }
 
     @Test
@@ -145,19 +148,19 @@ class SyncNodeTest {
         TlsIdentity other = TlsIdentity.generate("other");
 
         assertThrows(IOException.class, () -> TlsTransportClient.connect(
-                "127.0.0.1", a.port(), other, identityA.fingerprint(),
+                "127.0.0.1", deviceA.port(), other, identityA.fingerprint(),
                 (connection, frame) -> {
                 }, GROUP));
 
-        await(() -> a.lastError() != null, "A records the inbound mismatch");
+        await(() -> deviceA.lastError() != null, "A records the inbound mismatch");
         PinnedTrustManager.FingerprintMismatchException mismatch =
-                PinnedTrustManager.findFingerprintMismatch(a.lastError());
+                PinnedTrustManager.findFingerprintMismatch(deviceA.lastError());
         assertNotNull(mismatch);
         assertTrue(mismatch.actualFingerprint().equalsIgnoreCase(other.fingerprint()));
 
-        a.allowClient(other.fingerprint());
+        deviceA.allowClient(GROUP, other.fingerprint());
 
-        assertNull(a.lastError());
+        assertNull(deviceA.lastError());
     }
 
     @Test
@@ -165,7 +168,7 @@ class SyncNodeTest {
         TlsIdentity other = TlsIdentity.generate("other");
         TlsTransportClient client = null;
         try {
-            client = TlsTransportClient.connect("127.0.0.1", a.port(), other,
+            client = TlsTransportClient.connect("127.0.0.1", deviceA.port(), other,
                     identityA.fingerprint(), (connection, frame) -> {
                     }, GroupId.parse("group002"));
         } catch (IOException expected) {

@@ -4,7 +4,7 @@ import github.gtouming.itemsync.domain.compat.Compat;
 import github.gtouming.itemsync.domain.identity.DeviceId;
 import github.gtouming.itemsync.domain.identity.GroupId;
 import github.gtouming.itemsync.domain.identity.NodeId;
-import github.gtouming.itemsync.sync.engine.node.SyncNode;
+import github.gtouming.itemsync.sync.engine.group.GroupRuntime;
 import github.gtouming.itemsync.transport.discovery.DiscoveredPeer;
 import github.gtouming.itemsync.transport.discovery.PresenceTracker;
 import github.gtouming.itemsync.transport.net.PeerCertificateMismatchException;
@@ -37,7 +37,7 @@ public final class PeerTrustCoordinator implements AutoCloseable {
     private static final Duration PAIRING_QUERY_TIMEOUT = Duration.ofSeconds(2);
 
     private final GroupId group;
-    private final PeerGroup peerGroup;
+    private final GroupRuntime peerGroup;
     private final PeerTrustStore trustStore;
     private final ConnectionProbe connectionProbe;
     private final PairingQuery pairingQuery;
@@ -49,30 +49,15 @@ public final class PeerTrustCoordinator implements AutoCloseable {
     });
     private volatile String lastWarning;
 
-    public PeerTrustCoordinator(GroupId group, TlsIdentity identity, SyncNode node,
-                                PeerTrustStore trustStore) {
-        this(group, node, trustStore, probe(node), query(identity, group), Instant::now);
-    }
-
-    /**
-     * Coordinates the trust of one group of a running device, whatever shape that group has
-     * (a single group {@link SyncNode} or one {@code GroupRuntime} of a multi-group device).
-     */
-    public PeerTrustCoordinator(TlsIdentity identity, PeerGroup peerGroup,
+    public PeerTrustCoordinator(TlsIdentity identity, GroupRuntime peerGroup,
                                 PeerTrustStore trustStore) {
         this(groupIdOf(peerGroup), peerGroup, trustStore, probe(peerGroup),
                 query(identity, groupIdOf(peerGroup)), Instant::now);
     }
 
-    PeerTrustCoordinator(GroupId group, SyncNode node, PeerTrustStore trustStore,
+    PeerTrustCoordinator(GroupId group, GroupRuntime peerGroup, PeerTrustStore trustStore,
                          ConnectionProbe connectionProbe, PairingQuery pairingQuery,
                          Supplier<Instant> clock) {
-        this(group, (PeerGroup) node, trustStore, connectionProbe, pairingQuery, clock);
-    }
-
-    private PeerTrustCoordinator(GroupId group, PeerGroup peerGroup, PeerTrustStore trustStore,
-                                 ConnectionProbe connectionProbe, PairingQuery pairingQuery,
-                                 Supplier<Instant> clock) {
         this.group = Objects.requireNonNull(group, "group");
         this.peerGroup = peerGroup;
         this.trustStore = Objects.requireNonNull(trustStore, "trustStore");
@@ -297,13 +282,13 @@ public final class PeerTrustCoordinator implements AutoCloseable {
         return message == null || message.trim().isEmpty() ? null : message;
     }
 
-    private static ConnectionProbe probe(PeerGroup peerGroup) {
+    private static ConnectionProbe probe(GroupRuntime peerGroup) {
         Objects.requireNonNull(peerGroup, "peerGroup");
         return peer -> peerGroup.isConnected(peer.nodeId())
                 || peerGroup.hasInboundConnection(peer.fingerprint());
     }
 
-    private static GroupId groupIdOf(PeerGroup peerGroup) {
+    private static GroupId groupIdOf(GroupRuntime peerGroup) {
         return Objects.requireNonNull(peerGroup, "peerGroup").groupId();
     }
 

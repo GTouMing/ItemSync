@@ -110,32 +110,15 @@ public record DesktopConfig(Path dataDir, List<DesktopGroup> groups,
         if (debounceSeconds < 0) {
             throw new IllegalArgumentException("debounce-seconds must not be negative");
         }
-        // Legacy "expect"/"peers" keys are intentionally ignored; trust is only granted
-        // through the device list after pairing.
         List<DesktopGroup> groups;
         Path groupsFile = dataDir.resolve(GROUPS_FILE_NAME);
         if (Files.isRegularFile(groupsFile)) {
             groups = readGroups(dataDir, groupsFile);
         } else {
-            groups = migrateLegacyGroup(dataDir, properties);
-            writeGroups(dataDir, groups);
+            groups = List.of();
         }
         return new DesktopConfig(dataDir, groups, port, launchCommand,
                 Duration.ofSeconds(debounceSeconds));
-    }
-
-    /**
-     * Replaces the group id of the first group, keeping its root, the transport settings and
-     * every other group. Trust is not touched here; callers clear the trust store.
-     */
-    public static DesktopConfig changeGroup(Path dataDir, GroupId group) throws IOException {
-        Objects.requireNonNull(group, "group");
-        DesktopConfig current = load(dataDir);
-        DesktopGroup first = current.firstGroup();
-        String name = first.name().equals(first.id().value()) ? group.value() : first.name();
-        List<DesktopGroup> updated = new ArrayList<>(current.groups());
-        updated.set(0, new DesktopGroup(group, name, first.root()));
-        return current.withGroups(updated);
     }
 
     public static DesktopConfig create(Path dataDir, Path root, GroupId group,
@@ -282,19 +265,12 @@ public record DesktopConfig(Path dataDir, List<DesktopGroup> groups,
     }
 
     private static void persist(DesktopConfig config) throws IOException {
-        // The legacy single-group keys are written first: a crash between the two writes then
-        // leaves a desktop.properties that still migrates back to a sane group list.
         writeProperties(config);
         writeGroups(config.dataDir(), config.groups());
     }
 
     private static void writeProperties(DesktopConfig config) throws IOException {
         Properties properties = new Properties();
-        if (config.hasGroups()) {
-            DesktopGroup first = config.firstGroup();
-            properties.setProperty("root", first.root().toString());
-            properties.setProperty("group", first.id().value());
-        }
         properties.setProperty("port", Integer.toString(config.port()));
         properties.setProperty("launch-command", config.launchCommand());
         properties.setProperty("debounce-seconds", Long.toString(config.debounce().toSeconds()));
@@ -336,25 +312,6 @@ public record DesktopConfig(Path dataDir, List<DesktopGroup> groups,
             properties.load(reader);
         }
         return properties;
-    }
-
-    private static List<DesktopGroup> migrateLegacyGroup(Path dataDir, Properties properties) {
-        String rawGroup = properties.getProperty("group");
-        String rawRoot = properties.getProperty("root");
-        boolean hasGroup = rawGroup != null && !rawGroup.isBlank();
-        boolean hasRoot = rawRoot != null && !rawRoot.isBlank();
-        if (!hasGroup && !hasRoot) {
-            // A fresh installation starts with an empty group list (ADR-0035).
-            return List.of();
-        }
-        if (!hasGroup) {
-            throw new IllegalArgumentException("missing config key: group");
-        }
-        if (!hasRoot) {
-            throw new IllegalArgumentException("missing config key: root");
-        }
-        Path root = normalizedRoot(dataDir, rawRoot.trim());
-        return List.of(new DesktopGroup(GroupId.parse(rawGroup), null, root));
     }
 
     private static List<DesktopGroup> readGroups(Path dataDir, Path file) throws IOException {

@@ -279,12 +279,8 @@ public final class JmDnsPeerDiscovery implements PeerDiscovery {
         return encoded.toString();
     }
 
-    /**
-     * Parses the comma separated {@code groupIds} TXT value and falls back to the legacy
-     * single {@code groupId} value, which predates multi-group discovery.
-     */
-    static Set<GroupId> groupIds(String rawGroupIds, String legacyGroupId) {
-        String raw = Compat.isBlank(rawGroupIds) ? legacyGroupId : rawGroupIds;
+    /** Parses the comma separated {@code groupIds} TXT value. */
+    static Set<GroupId> groupIds(String raw) {
         if (Compat.isBlank(raw)) {
             return Compat.set();
         }
@@ -324,8 +320,7 @@ public final class JmDnsPeerDiscovery implements PeerDiscovery {
             return null;
         }
         try {
-            Set<GroupId> groupIds = groupIds(info.getPropertyString("groupIds"),
-                    info.getPropertyString("groupId"));
+            Set<GroupId> groupIds = groupIds(info.getPropertyString("groupIds"));
             if (groupIds.isEmpty()) {
                 return null;
             }

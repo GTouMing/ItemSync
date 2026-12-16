@@ -13,7 +13,6 @@ import github.gtouming.itemsync.domain.model.Conflict;
 import github.gtouming.itemsync.domain.model.FileVersion;
 import github.gtouming.itemsync.domain.model.GroupDevice;
 import github.gtouming.itemsync.domain.model.Item;
-import github.gtouming.itemsync.domain.model.Peer;
 import github.gtouming.itemsync.domain.model.SyncGroup;
 import github.gtouming.itemsync.domain.model.SyncRoot;
 import github.gtouming.itemsync.domain.model.SyncRun;
@@ -28,8 +27,6 @@ import java.util.function.Function;
 public interface MetadataStore extends AutoCloseable {
 
     <T> T inTransaction(Function<MetadataStore, T> work);
-
-    PeerRepository peers();
 
     SyncGroupRepository groups();
 
@@ -47,21 +44,8 @@ public interface MetadataStore extends AutoCloseable {
 
     SyncRunRepository runs();
 
-    CursorRepository cursors();
-
     @Override
     void close();
-
-    interface PeerRepository {
-
-        void upsert(Peer peer);
-
-        Optional<Peer> find(NodeId nodeId);
-
-        List<Peer> findAll();
-
-        void delete(NodeId nodeId);
-    }
 
     interface SyncGroupRepository {
 
@@ -96,9 +80,6 @@ public interface MetadataStore extends AutoCloseable {
         record ItemPage(List<Item> items, String nextCursor) {
         }
 
-        record ChangedItem(Item item, long sequence) {
-        }
-
         void upsert(Item item);
 
         Optional<Item> find(GroupId groupId, LogicalPath path);
@@ -106,10 +87,6 @@ public interface MetadataStore extends AutoCloseable {
         Optional<Item> findById(ItemId id);
 
         ItemPage page(GroupId groupId, String cursor, int limit);
-
-        List<ChangedItem> changedSince(GroupId groupId, long sinceExclusive, long untilInclusive);
-
-        long currentSequence(GroupId groupId);
 
         void delete(ItemId id);
 
@@ -181,19 +158,6 @@ public interface MetadataStore extends AutoCloseable {
         void update(SyncRun run);
 
         List<SyncRun> recent(GroupId groupId, int limit);
-
-        void deleteByGroup(GroupId groupId);
-    }
-
-    interface CursorRepository {
-
-        long pullSequence(GroupId groupId, NodeId peerNodeId);
-
-        void updatePull(GroupId groupId, NodeId peerNodeId, long sequence);
-
-        long pushSequence(GroupId groupId, NodeId peerNodeId);
-
-        void updatePush(GroupId groupId, NodeId peerNodeId, long sequence);
 
         void deleteByGroup(GroupId groupId);
     }

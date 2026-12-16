@@ -36,14 +36,16 @@ class SyncNodePairingTest {
                 "jdbc:sqlite:" + temp.resolve("node.db").toAbsolutePath());
 
         try {
-            try (SyncNode node = new SyncNode(NODE, GROUP, root, store,
+            try (SyncDevice device = new SyncDevice(NODE, DEVICE, identity, store,
                     new FileSystemBlobStore(temp.resolve("data")), PathResolvers.posix(),
-                    identity, DEVICE, Set.of("none"), 0, temp.resolve("transfer"),
-                    (group, fingerprint) -> fingerprint.equals(client.fingerprint()))) {
-                assertTrue(node.pairingPort() > 0);
+                    java.util.List.of(new SyncDevice.GroupConfig(GROUP, GROUP.value(), root,
+                            Set.of("none"),
+                            (group, fingerprint) -> fingerprint.equals(client.fingerprint()))),
+                    0, temp.resolve("transfer"), null)) {
+                assertTrue(device.pairingPort() > 0);
 
                 PairingStatusClient.Result result = PairingStatusClient.query(
-                        "127.0.0.1", node.pairingPort(), client, identity.fingerprint(),
+                        "127.0.0.1", device.pairingPort(), client, identity.fingerprint(),
                         GROUP, NODE, DEVICE, Duration.ofSeconds(5));
 
                 assertTrue(result.response().trustsPeer());

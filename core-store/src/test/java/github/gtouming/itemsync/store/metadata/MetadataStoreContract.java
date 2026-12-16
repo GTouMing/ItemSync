@@ -29,16 +29,6 @@ public abstract class MetadataStoreContract {
     }
 
     @Test
-    void storesFindsAndDeletesPeer() {
-        conformance.storesFindsAndDeletesPeer();
-    }
-
-    @Test
-    void peerUpsertReplacesExistingRow() {
-        conformance.peerUpsertReplacesExistingRow();
-    }
-
-    @Test
     void storesGroupAndUpdatesLogicalClock() {
         conformance.storesGroupAndUpdatesLogicalClock();
     }
@@ -66,21 +56,6 @@ public abstract class MetadataStoreContract {
     @Test
     void pagesItemsAfterCursor() {
         conformance.pagesItemsAfterCursor();
-    }
-
-    @Test
-    void advancesItemChangeSequenceAndReturnsOnlyChangedItems() {
-        conformance.advancesItemChangeSequenceAndReturnsOnlyChangedItems();
-    }
-
-    @Test
-    void keepsChangeSequencesIsolatedPerGroup() {
-        conformance.keepsChangeSequencesIsolatedPerGroup();
-    }
-
-    @Test
-    void storesAndUpdatesManifestCursors() {
-        conformance.storesAndUpdatesManifestCursors();
     }
 
     @Test

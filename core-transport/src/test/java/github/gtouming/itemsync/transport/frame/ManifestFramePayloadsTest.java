@@ -43,23 +43,12 @@ class ManifestFramePayloadsTest {
     @Test
     void roundTripsManifestRequest() {
         ManifestRequest withHash = new ManifestRequest(GROUP, VersionVector.of(Map.of(NODE_A, 1L)),
-                17L, "ignore-hash");
+                "ignore-hash");
         ManifestRequest withoutHash = new ManifestRequest(GROUP, VersionVector.empty(), null);
 
         assertEquals(withHash, FramePayloads.decodeManifestRequest(FramePayloads.encodeManifestRequest(withHash)));
         assertEquals(withoutHash,
                 FramePayloads.decodeManifestRequest(FramePayloads.encodeManifestRequest(withoutHash)));
-    }
-
-    @Test
-    void defaultsMissingManifestSequenceFieldsToZero() {
-        ManifestRequest request = FramePayloads.decodeManifestRequest(
-                "{\"groupId\":\"group001\",\"since\":{}}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        ManifestEnd end = FramePayloads.decodeManifestEnd(
-                "{\"totalEntries\":3}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-
-        assertEquals(0L, request.sinceSequence());
-        assertEquals(0L, end.sequence());
     }
 
     @Test
@@ -78,7 +67,7 @@ class ManifestFramePayloadsTest {
 
     @Test
     void roundTripsManifestEnd() {
-        ManifestEnd end = new ManifestEnd(42, 19L);
+        ManifestEnd end = new ManifestEnd(42);
 
         assertEquals(end, FramePayloads.decodeManifestEnd(FramePayloads.encodeManifestEnd(end)));
     }

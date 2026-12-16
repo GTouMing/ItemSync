@@ -53,8 +53,7 @@ public final class RemoteSyncServer implements FrameHandler {
             return;
         }
 
-        ManifestSnapshot snapshot = manifests.manifest(groupId, request.sinceSequence());
-        List<ManifestEntry> entries = snapshot.entries();
+        List<ManifestEntry> entries = manifests.manifest(groupId);
         for (int start = 0; start < entries.size(); start += PAGE_SIZE) {
             int end = Math.min(start + PAGE_SIZE, entries.size());
             List<ManifestEntry> page = entries.subList(start, end);
@@ -63,7 +62,7 @@ public final class RemoteSyncServer implements FrameHandler {
                     FramePayloads.encodeManifestPage(new ManifestPage(page, cursor))));
         }
         connection.send(new Frame(FrameType.MANIFEST_END,
-                FramePayloads.encodeManifestEnd(new ManifestEnd(entries.size(), snapshot.sequence()))));
+                FramePayloads.encodeManifestEnd(new ManifestEnd(entries.size()))));
     }
 
     private static void sendError(FrameConnection connection, Exception failure) {

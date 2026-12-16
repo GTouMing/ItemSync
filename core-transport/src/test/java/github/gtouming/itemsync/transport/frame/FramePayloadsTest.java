@@ -17,23 +17,6 @@ class FramePayloadsTest {
     private static final BlobHash HASH = BlobHash.parse("a".repeat(64));
 
     @Test
-    void roundTripsHello() {
-        Hello hello = new Hello(NodeId.of("node-a"), FrameCodec.PROTOCOL_VERSION, "abc",
-                GroupId.parse("group001"));
-
-        assertEquals(hello, FramePayloads.decodeHello(FramePayloads.encodeHello(hello)));
-    }
-
-    @Test
-    void rejectsHelloWithoutGroupId() {
-        byte[] payload = ("{\"nodeId\":\"node-a\",\"protocolVersion\":"
-                + FrameCodec.PROTOCOL_VERSION + ",\"certificateFingerprint\":\"abc\"}")
-                .getBytes(StandardCharsets.UTF_8);
-
-        assertThrows(IllegalArgumentException.class, () -> FramePayloads.decodeHello(payload));
-    }
-
-    @Test
     void roundTripsPingAndPong() {
         assertEquals(7L, FramePayloads.decodePing(FramePayloads.encodePing(new Ping(7))).nonce());
         assertEquals(9L, FramePayloads.decodePong(FramePayloads.encodePong(new Pong(9))).nonce());
@@ -101,9 +84,9 @@ class FramePayloadsTest {
 
     @Test
     void rejectsMissingFields() {
-        byte[] payload = "{\"nodeId\":\"node-a\"}".getBytes(StandardCharsets.UTF_8);
+        byte[] payload = "{}".getBytes(StandardCharsets.UTF_8);
 
-        assertThrows(IllegalArgumentException.class, () -> FramePayloads.decodeHello(payload));
+        assertThrows(IllegalArgumentException.class, () -> FramePayloads.decodePairingStatusRequest(payload));
     }
 
     @Test

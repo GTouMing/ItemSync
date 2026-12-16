@@ -102,26 +102,6 @@ class ManagementHttpTest {
         }
     }
 
-    @Test void navigationTicketCanOnlyAdmitOneIndependentPage() throws Exception {
-        var config = DesktopConfig.create(temp.resolve("data"), List.of(), freePort(), "", Duration.ofSeconds(30));
-        try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
-             var http = new ManagementHttp(new DesktopSecurity(config.dataDir()), service)) {
-            var first = post(http, "/setup", UUID.randomUUID().toString(), null).body();
-            var ticket = post(http, "/handoff", "", first);
-            assertEquals(200, ticket.statusCode());
-            assertEquals(401, post(http, "/groups", "", ticket.body()).statusCode());
-            assertEquals(204, post(http, "/release", "", first).statusCode());
-            var next = post(http, "/claim", "", ticket.body());
-            assertEquals(200, next.statusCode());
-            assertEquals(401, post(http, "/claim", "", ticket.body()).statusCode());
-            assertEquals(200, post(http, "/groups", "", next.body()).statusCode());
-            var pending = post(http, "/handoff", "", next.body());
-            http.revokeAll();
-            assertEquals(401, post(http, "/claim", "", pending.body()).statusCode());
-            assertEquals(401, post(http, "/groups", "", next.body()).statusCode());
-        }
-    }
-
     @Test void onlyAnAuthorizedPageCanRemoveAnExistingEntryWithoutALaunchCommand() throws Exception {
         var config = DesktopConfig.create(temp.resolve("data"), List.of(), freePort(), "", Duration.ofSeconds(30));
         var entry = new StartupEntry(true);
@@ -184,21 +164,19 @@ class ManagementHttpTest {
         }
     }
 
-    @Test void desktopReactivationDoesNotRestorePagesOrPendingTickets() throws Exception {
+    @Test void desktopReactivationDoesNotRestoreRevokedSessions() throws Exception {
         var config = DesktopConfig.create(temp.resolve("data"), List.of(), freePort(), "", Duration.ofSeconds(30));
         String password = UUID.randomUUID().toString();
         try (var service = DesktopService.open(config, NodeUnlockKey.generate().keystorePassword());
              var http = new ManagementHttp(new DesktopSecurity(config.dataDir()), service)) {
             var first = post(http, "/setup", password, null).body();
             var second = post(http, "/unlock", password, null).body();
-            var ticket = post(http, "/handoff", "", first).body();
             assertEquals(200, post(http, "/groups", "", second).statusCode());
             http.desktopActive(false);
             assertEquals(423, post(http, "/unlock", password, null).statusCode());
             http.desktopActive(true);
             assertEquals(401, post(http, "/groups", "", first).statusCode());
             assertEquals(401, post(http, "/groups", "", second).statusCode());
-            assertEquals(401, post(http, "/claim", "", ticket).statusCode());
             assertEquals(200, post(http, "/unlock", password, null).statusCode());
         }
     }
@@ -241,9 +219,9 @@ class ManagementHttpTest {
             runningArchive.allowClient(peer.fingerprint());
             try (var connection = TlsRemotePeer.connect("127.0.0.1", port, peer,
                     service.status(archive).fingerprint(), archive, NodeId.of("archive-peer"), temp.resolve("downloads"))) {
-                connection.manifest(archive, 0L);
+                connection.manifest(archive);
                 assertEquals("work0002", post(http, "/groups/join/work0002", "Work", first).body());
-                connection.manifest(archive, 0L);
+                connection.manifest(archive);
             }
             var saved = DesktopConfig.load(config.dataDir()).groups();
             assertEquals(List.of("Archive", "Work"), saved.stream().map(DesktopGroup::name).toList());
@@ -293,7 +271,7 @@ class ManagementHttpTest {
         var choice = new java.util.concurrent.atomic.AtomicReference<>(createRoot);
         String password = UUID.randomUUID().toString();
         char[] key = NodeUnlockKey.generate().keystorePassword();
-        String created, oldPage, ticket;
+        String created, oldPage;
         GroupId joined = GroupId.random();
         try {
             try (var service = DesktopService.open(config, key);
@@ -309,16 +287,12 @@ class ManagementHttpTest {
                 choice.set(joinRoot);
                 assertEquals(202, post(http, "/root/pick", "", oldPage).statusCode());
                 assertEquals(200, post(http, "/groups/join/" + joined.value(), "Work", oldPage).statusCode());
-                var handoff = post(http, "/handoff", "", oldPage);
-                assertEquals(200, handoff.statusCode());
-                ticket = handoff.body();
             }
             try (var service = DesktopService.open(DesktopConfig.load(data), key);
                  var http = new ManagementHttp(new DesktopSecurity(data), service)) {
                 assertEquals("locked", post(http, "/state", "", null).body());
                 assertEquals(401, post(http, "/groups", "", oldPage).statusCode());
                 assertEquals(401, post(http, "/devices/" + created, "", oldPage).statusCode());
-                assertEquals(401, post(http, "/claim", "", ticket).statusCode());
                 var unlocked = post(http, "/unlock", password, null);
                 assertEquals(200, unlocked.statusCode());
                 var groups = JsonParser.parseString(post(http, "/groups", "", unlocked.body()).body()).getAsJsonArray();
@@ -592,15 +566,6 @@ class ManagementHttpTest {
             assertTrue(JsonParser.parseString(one.body()).isJsonArray());
 
             assertEquals(200, post(http, "/sync/all", "", session).statusCode());
-
-            // A frozen group refuses manual sync instead of running behind the removal.
-            assertEquals("READY", JsonParser.parseString(
-                    post(http, "/groups/" + groupA.value() + "/removal", "request", session).body())
-                    .getAsJsonObject().get("state").getAsString());
-            assertEquals(409, post(http, "/groups/" + groupA.value() + "/sync", "", session).statusCode());
-            // The other group still syncs while A is frozen.
-            assertEquals(200, post(http, "/groups/" + groupB.value() + "/sync", "", session).statusCode());
-            post(http, "/groups/" + groupA.value() + "/removal", "cancel", session);
         }
     }
 
@@ -629,30 +594,9 @@ class ManagementHttpTest {
             service.storeManagementDevice(groupA, "device-a", "%064x".formatted(1L));
             service.storeManagementDevice(groupB, "device-b", "%064x".formatted(2L));
 
-            String removal = "/groups/" + groupA.value() + "/removal";
             String delete = "/groups/" + groupA.value() + "/delete";
-            assertEquals(401, post(http, removal, "request", null).statusCode());
             assertEquals(401, post(http, delete, "", null).statusCode());
-            assertEquals(404, post(http, "/groups/missing1/removal", "request", session).statusCode());
             assertEquals(404, post(http, "/groups/missing1/delete", "", session).statusCode());
-
-            // Never asked for the removal state: deleting a live group must be refused.
-            assertEquals(409, post(http, delete, "", session).statusCode());
-
-            var freeze = post(http, removal, "request", session);
-            assertEquals(200, freeze.statusCode());
-            assertEquals("READY", JsonParser.parseString(freeze.body()).getAsJsonObject()
-                    .get("state").getAsString());
-            // Freezing stops new runs of that group.
-            assertThrows(java.io.IOException.class, () -> service.syncNow(groupA));
-
-            // Cancelling restores the group.
-            assertEquals("NONE", JsonParser.parseString(post(http, removal, "cancel", session).body())
-                    .getAsJsonObject().get("state").getAsString());
-            service.syncNow(groupA);
-
-            assertEquals("READY", JsonParser.parseString(post(http, removal, "request", session).body())
-                    .getAsJsonObject().get("state").getAsString());
             assertEquals(204, post(http, delete, "", session).statusCode());
 
             var groups = JsonParser.parseString(post(http, "/groups", "", session).body()).getAsJsonArray();

@@ -9,19 +9,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PlatformCapabilitiesTest {
 
     @Test
-    void windowsSupportsProcessWatchButNotForegroundService() {
-        assertTrue(PlatformCapabilities.supports(DevicePlatform.WINDOWS, PlatformCapability.PROCESS_WATCH));
+    void windowsSupportsTrayButNotForegroundService() {
         assertTrue(PlatformCapabilities.supports(DevicePlatform.WINDOWS, PlatformCapability.TRAY_UI));
         assertFalse(PlatformCapabilities.supports(DevicePlatform.WINDOWS, PlatformCapability.FOREGROUND_SERVICE));
         assertFalse(PlatformCapabilities.supports(DevicePlatform.WINDOWS, PlatformCapability.ALL_FILES_ACCESS));
     }
 
     @Test
-    void androidSupportsForegroundServiceButNotProcessWatch() {
+    void androidSupportsForegroundServiceButNotTray() {
         assertTrue(PlatformCapabilities.supports(DevicePlatform.ANDROID, PlatformCapability.FOREGROUND_SERVICE));
         assertTrue(PlatformCapabilities.supports(DevicePlatform.ANDROID, PlatformCapability.ALL_FILES_ACCESS));
         assertTrue(PlatformCapabilities.supports(DevicePlatform.ANDROID, PlatformCapability.CASE_SENSITIVE_FILESYSTEM));
-        assertFalse(PlatformCapabilities.supports(DevicePlatform.ANDROID, PlatformCapability.PROCESS_WATCH));
         assertFalse(PlatformCapabilities.supports(DevicePlatform.ANDROID, PlatformCapability.TRAY_UI));
     }
 

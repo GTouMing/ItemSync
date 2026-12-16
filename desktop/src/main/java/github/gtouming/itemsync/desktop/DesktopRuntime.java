@@ -4,7 +4,6 @@ import github.gtouming.itemsync.domain.security.NodeUnlockKey;
 import github.gtouming.itemsync.sync.engine.SyncRunResult;
 import github.gtouming.itemsync.platform.desktop.DesktopConfig;
 import github.gtouming.itemsync.platform.desktop.DesktopSecurity;
-import github.gtouming.itemsync.transport.tls.TlsIdentity;
 import java.awt.AWTException;
 import java.awt.BasicStroke;
 import java.awt.Color;
@@ -288,59 +287,18 @@ public final class DesktopRuntime implements AutoCloseable {
         return image;
     }
 
-    /**
-     * The identity secret: the DPAPI-backed NUK, a migrated legacy password, or a fresh one.
-     * The legacy password may come from the environment so a headless migration needs no UI.
-     */
+    /** The identity secret: the DPAPI-backed NUK, or a freshly generated one. */
     private static char[] identitySecret(DesktopSecurity security, Path dataDir) throws Exception {
         char[] nuk = security.loadNuk();
         if (nuk != null) {
             return nuk;
         }
         if (Files.isRegularFile(dataDir.resolve("identity.p12"))) {
-            String legacy = System.getenv("ITEMS_SYNC_PASSWORD");
-            if (legacy == null || legacy.isEmpty()) {
-                legacy = promptLegacyPassword();
-            }
-            if (legacy == null || legacy.isEmpty()) {
-                throw new IOException("未输入旧身份口令，无法解锁本机身份");
-            }
-            try {
-                TlsIdentity.load(dataDir.resolve("identity.p12"), legacy.toCharArray());
-            } catch (Exception e) {
-                throw new IOException("旧身份口令不正确", e);
-            }
-            security.saveNuk(legacy.toCharArray());
-            return legacy.toCharArray();
+            throw new IOException("缺少本机身份解锁密钥（NUK），无法解锁现有 identity.p12");
         }
         char[] generated = NodeUnlockKey.generate().keystorePassword();
         security.saveNuk(generated);
         return generated;
-    }
-
-    /**
-     * Asks once for the password of a pre-NUK identity. This runs before any window exists, so
-     * it is a plain modal prompt rather than part of the management page.
-     */
-    private static String promptLegacyPassword() {
-        javax.swing.JPasswordField field = new javax.swing.JPasswordField(24);
-        javax.swing.JLabel label = new javax.swing.JLabel("身份密钥口令（只会要求这一次）");
-        label.setLabelFor(field);
-        field.getAccessibleContext().setAccessibleName("身份密钥口令");
-        javax.swing.JPanel panel = new javax.swing.JPanel(new java.awt.GridLayout(0, 1, 0, 6));
-        panel.add(label);
-        panel.add(field);
-        int choice = javax.swing.JOptionPane.showConfirmDialog(null, panel, "ItemSync 迁移",
-                javax.swing.JOptionPane.OK_CANCEL_OPTION, javax.swing.JOptionPane.PLAIN_MESSAGE);
-        if (choice != javax.swing.JOptionPane.OK_OPTION) {
-            return null;
-        }
-        char[] secret = field.getPassword();
-        try {
-            return new String(secret);
-        } finally {
-            Arrays.fill(secret, '\0');
-        }
     }
 
     /** The origin of the loopback management page, for callers that need to open it. */

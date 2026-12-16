@@ -14,7 +14,6 @@ import github.gtouming.itemsync.domain.model.SyncRun;
 import github.gtouming.itemsync.domain.model.Trigger;
 import github.gtouming.itemsync.sync.state.ConflictResolver;
 import github.gtouming.itemsync.sync.engine.SyncRunResult;
-import github.gtouming.itemsync.sync.engine.group.GroupRuntime;
 import github.gtouming.itemsync.sync.trigger.TriggerConfig;
 import github.gtouming.itemsync.sync.trigger.TriggerConfigCodec;
 import github.gtouming.itemsync.platform.desktop.DesktopConfig;
@@ -51,9 +50,6 @@ final class ManagementHttp implements AutoCloseable {
     private final Gson json = new Gson();
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Long> sessions = new HashMap<>();
-    private record Ticket(long sessionStart, long issued) {}
-    private final Map<String, Ticket> tickets = new HashMap<>(); // guarded by sessions
-    private static final long TICKET_LIMIT = TimeUnit.SECONDS.toNanos(10);
     private final URI origin;
     private final Supplier<CompletableFuture<Path>> chooseRoot;
     private final Map<String, CompletableFuture<Path>> roots = new HashMap<>(); // guarded by sessions
@@ -94,7 +90,7 @@ final class ManagementHttp implements AutoCloseable {
             String path = ex.getRequestURI().getRawPath();
             if (!origin.getAuthority().equals(ex.getRequestHeaders().getFirst("Host"))
                     || ex.getRequestURI().getRawQuery() != null) { status(ex, 403); return; }
-            if (path.equals("/") || path.equals("/live.js") || path.equals("/live.css") || path.equals("/navigation.js")) {
+            if (path.equals("/") || path.equals("/live.js") || path.equals("/live.css")) {
                 if (!"GET".equals(ex.getRequestMethod())) { status(ex, 405); return; }
                 String file = path.equals("/") ? "/live.html" : path;
                 try (var in = getClass().getResourceAsStream("/management" + file)) {
@@ -121,9 +117,6 @@ final class ManagementHttp implements AutoCloseable {
                 return;
             }
             String token = ex.getRequestHeaders().getFirst("X-ItemSync-Session");
-            if (path.equals("/claim") || path.equals("/handoff")) {
-                transfer(ex, token, path.equals("/claim")); return;
-            }
             if (!valid(token)) { status(ex, 401); return; }
             Object result;
             if (path.equals("/root/pick") || path.equals("/root/result") || path.equals("/groups/create") || path.startsWith("/groups/join/")) {
@@ -134,8 +127,6 @@ final class ManagementHttp implements AutoCloseable {
                 changeGroupRoot(ex, GroupId.parse(path.substring(8, 16)), token); return;
             } else if (path.matches("/groups/[a-z0-9]{8}/enabled")) {
                 setGroupEnabled(ex, GroupId.parse(path.substring(8, 16)), token); return;
-            } else if (path.matches("/groups/[a-z0-9]{8}/removal")) {
-                removal(ex, GroupId.parse(path.substring(8, 16)), token); return;
             } else if (path.matches("/groups/[a-z0-9]{8}/delete")) {
                 deleteGroup(ex, GroupId.parse(path.substring(8, 16)), token); return;
             } else if (path.equals("/settings/autostart") || path.equals("/settings/autostart/update")) {
@@ -299,18 +290,12 @@ final class ManagementHttp implements AutoCloseable {
         }
     }
 
-    /**
-     * Restores an older version of one file. The restore writes into the sync root, so it is
-     * refused for a group that has a pending removal.
-     */
+    /** Restores an older version of one file into the sync root. */
     private void restoreVersion(HttpExchange ex, GroupId group, String item, String version,
                                 String token) throws IOException {
         if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
         synchronized (sessions) {
             if (!valid(token)) { status(ex, 401); return; }
-            if (service.removalStateOf(group) != GroupRuntime.RemovalState.NONE) {
-                status(ex, 409); return;
-            }
         }
         try {
             service.restoreVersion(group, new ItemId(item), new VersionId(version));
@@ -431,45 +416,17 @@ final class ManagementHttp implements AutoCloseable {
         send(ex, "application/json", json.toJson(result).getBytes(StandardCharsets.UTF_8));
     }
 
-    /**
-     * Freezes new runs of one group. The reply tells the page whether it may delete now,
-     * must wait for the current run, or must not delete because that run failed.
-     */
-    private void removal(HttpExchange ex, GroupId group, String token) throws IOException {
-        if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
-        if (!"text/plain;charset=UTF-8".equalsIgnoreCase(
-                ex.getRequestHeaders().getFirst("Content-Type"))) { status(ex, 415); return; }
-        String body = new String(ex.getRequestBody().readNBytes(9), StandardCharsets.US_ASCII);
-        if (!body.equals("request") && !body.equals("cancel")) { status(ex, 400); return; }
-        GroupRuntime.RemovalState state;
-        synchronized (sessions) {
-            if (!valid(token)) { status(ex, 401); return; }
-            if (body.equals("cancel")) {
-                service.cancelManagementRemoval(group);
-                state = GroupRuntime.RemovalState.NONE;
-            } else {
-                state = service.requestManagementRemoval(group);
-            }
-        }
-        if (!valid(token)) { status(ex, 401); return; }
-        send(ex, "application/json", json.toJson(Map.of("state", state.name()))
-                .getBytes(StandardCharsets.UTF_8));
-    }
-
-    /**
-     * Deletes one group. Refused unless the caller already saw {@code READY}, so a page that
-     * never polled the removal state cannot destroy a group mid-run.
-     */
+    /** Deletes one group directly unless a sync run is currently in flight. */
     private void deleteGroup(HttpExchange ex, GroupId group, String token) throws IOException {
         if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
         try {
             synchronized (sessions) {
                 if (!valid(token)) { status(ex, 401); return; }
-                service.finishManagementRemoval(group);
+                service.deleteGroup(group);
             }
         } catch (IllegalArgumentException unknown) {
             status(ex, 404); return;
-        } catch (IOException notReady) {
+        } catch (IOException busy) {
             status(ex, 409); return;
         }
         if (!valid(token)) { status(ex, 401); return; }
@@ -484,10 +441,6 @@ final class ManagementHttp implements AutoCloseable {
         if (service.groups().stream().noneMatch(g -> g.id().equals(group))) { status(ex, 404); return; }
         synchronized (sessions) {
             if (!valid(token)) { status(ex, 401); return; }
-            // A group with a pending removal must not run; the page has to finish or cancel it.
-            if (service.removalStateOf(group) != GroupRuntime.RemovalState.NONE) {
-                status(ex, 409); return;
-            }
         }
         List<SyncRunResult> runs;
         try {
@@ -832,28 +785,6 @@ final class ManagementHttp implements AutoCloseable {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
-    private void transfer(HttpExchange ex, String presented, boolean claim) throws IOException {
-        String issued = null;
-        int failure = 401;
-        synchronized (sessions) {
-            long now = System.nanoTime();
-            tickets.values().removeIf(t -> now - t.issued >= TICKET_LIMIT || now - t.sessionStart >= SESSION_LIMIT);
-            sessions.values().removeIf(start -> now - start >= SESSION_LIMIT);
-            if (claim) {
-                var ticket = tickets.remove(presented);
-                if (ticket != null) {
-                    if (sessions.size() >= 64) failure = 429;
-                    else { issued = secret(); sessions.put(issued, ticket.sessionStart); }
-                }
-            } else if (sessions.containsKey(presented)) {
-                if (tickets.size() >= 64) failure = 429;
-                else { issued = secret(); tickets.put(issued, new Ticket(sessions.get(presented), now)); }
-            }
-        }
-        if (issued == null) status(ex, failure);
-        else send(ex, "text/plain", issued.getBytes(StandardCharsets.US_ASCII));
-    }
-
     private static void status(HttpExchange ex, int code) throws IOException { ex.sendResponseHeaders(code, -1); }
     private static void send(HttpExchange ex, String mime, byte[] data) throws IOException {
         ex.getResponseHeaders().set("Content-Type", mime + "; charset=utf-8");
@@ -866,6 +797,6 @@ final class ManagementHttp implements AutoCloseable {
             if (!active) revokeAll();
         }
     }
-    void revokeAll() { synchronized (sessions) { lockGeneration++; sessions.clear(); tickets.clear(); roots.clear(); } }
+    void revokeAll() { synchronized (sessions) { lockGeneration++; sessions.clear(); roots.clear(); } }
     @Override public void close() { server.stop(0); revokeAll(); }
 }

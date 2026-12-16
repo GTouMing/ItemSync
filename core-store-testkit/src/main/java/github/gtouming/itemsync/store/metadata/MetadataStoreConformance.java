@@ -16,7 +16,6 @@ import github.gtouming.itemsync.domain.model.FileVersion;
 import github.gtouming.itemsync.domain.model.GroupDevice;
 import github.gtouming.itemsync.domain.model.Item;
 import github.gtouming.itemsync.domain.model.ItemKind;
-import github.gtouming.itemsync.domain.model.Peer;
 import github.gtouming.itemsync.domain.model.SyncGroup;
 import github.gtouming.itemsync.domain.model.SyncRoot;
 import github.gtouming.itemsync.domain.model.SyncRun;
@@ -57,33 +56,6 @@ public final class MetadataStoreConformance {
 
     public MetadataStoreConformance(MetadataStore store) {
         this.store = Objects.requireNonNull(store, "store");
-    }
-
-    public void storesFindsAndDeletesPeer() {
-        Peer peer = new Peer(NODE_A, DeviceId.of("device-a"), "Alpha",
-                DevicePlatform.WINDOWS, "fingerprint-1", T0);
-
-        store.peers().upsert(peer);
-
-        assertEquals(Optional.of(peer), store.peers().find(NODE_A));
-        assertEquals(List.of(peer), store.peers().findAll());
-
-        store.peers().delete(NODE_A);
-
-        assertTrue(store.peers().find(NODE_A).isEmpty());
-        assertTrue(store.peers().findAll().isEmpty());
-    }
-
-    public void peerUpsertReplacesExistingRow() {
-        store.peers().upsert(new Peer(NODE_A, DeviceId.of("device-a"), "Alpha",
-                DevicePlatform.WINDOWS, "fingerprint-1", T0));
-        Peer updated = new Peer(NODE_A, DeviceId.of("device-a"), "Alpha Renamed",
-                DevicePlatform.WINDOWS, "fingerprint-2", T0.plusSeconds(60));
-
-        store.peers().upsert(updated);
-
-        assertEquals(Optional.of(updated), store.peers().find(NODE_A));
-        assertEquals(1, store.peers().findAll().size());
     }
 
     public void storesGroupAndUpdatesLogicalClock() {
@@ -169,70 +141,6 @@ public final class MetadataStoreConformance {
         ItemPage third = store.items().page(GROUP, second.nextCursor(), 2);
         assertEquals(List.of("f4"), paths(third));
         assertNull(third.nextCursor());
-    }
-
-    public void advancesItemChangeSequenceAndReturnsOnlyChangedItems() {
-        long before = store.items().currentSequence(GROUP);
-
-        store.items().upsert(item(ITEM, PATH, "ver-1", Map.of(NODE_A, 1L), null));
-
-        long first = store.items().currentSequence(GROUP);
-        assertTrue(first > before);
-        List<ItemRepository.ChangedItem> changed = store.items().changedSince(GROUP, before, first);
-        assertEquals(1, changed.size());
-        assertEquals(PATH, changed.get(0).item().logicalPath());
-        assertTrue(store.items().changedSince(GROUP, first, first).isEmpty());
-
-        LogicalPath next = LogicalPath.of("docs/b.txt");
-        store.items().upsert(item(ItemId.of("item-2"), next, "ver-2",
-                Map.of(NODE_A, 2L), null));
-
-        long second = store.items().currentSequence(GROUP);
-        assertTrue(second > first);
-        List<ItemRepository.ChangedItem> changedAgain = store.items().changedSince(GROUP, first, second);
-        assertEquals(1, changedAgain.size());
-        assertEquals(next, changedAgain.get(0).item().logicalPath());
-
-        store.items().upsert(item(ITEM, PATH, "ver-3", Map.of(NODE_A, 3L), null));
-        long third = store.items().currentSequence(GROUP);
-        assertTrue(third > second);
-        List<ItemRepository.ChangedItem> changedSamePath = store.items().changedSince(GROUP, second, third);
-        assertEquals(1, changedSamePath.size());
-        assertEquals(PATH, changedSamePath.get(0).item().logicalPath());
-    }
-
-    public void keepsChangeSequencesIsolatedPerGroup() {
-        store.items().upsert(item(ITEM, PATH, "ver-1", Map.of(NODE_A, 1L), null));
-        long groupSequence = store.items().currentSequence(GROUP);
-
-        Item other = new Item(ItemId.of("item-other"), OTHER_GROUP, PATH, ItemKind.FILE,
-                VersionId.of("ver-1"), VersionVector.of(Map.of(NODE_A, 1L)), null);
-        store.items().upsert(other);
-
-        long otherSequence = store.items().currentSequence(OTHER_GROUP);
-        assertEquals(groupSequence, store.items().currentSequence(GROUP));
-        assertTrue(otherSequence > groupSequence);
-        assertEquals(1, store.items().changedSince(OTHER_GROUP, groupSequence, otherSequence).size());
-        assertEquals(Optional.of(other), store.items().find(OTHER_GROUP, PATH));
-    }
-
-    public void storesAndUpdatesManifestCursors() {
-        assertEquals(0L, store.cursors().pullSequence(GROUP, NODE_A));
-        assertEquals(0L, store.cursors().pushSequence(GROUP, NODE_A));
-
-        store.cursors().updatePull(GROUP, NODE_A, 7);
-        store.cursors().updatePush(GROUP, NODE_A, 3);
-
-        assertEquals(7L, store.cursors().pullSequence(GROUP, NODE_A));
-        assertEquals(3L, store.cursors().pushSequence(GROUP, NODE_A));
-
-        store.cursors().updatePull(GROUP, NODE_A, 9);
-        store.cursors().updatePush(GROUP, NODE_A, 5);
-
-        assertEquals(9L, store.cursors().pullSequence(GROUP, NODE_A));
-        assertEquals(5L, store.cursors().pushSequence(GROUP, NODE_A));
-
-        assertEquals(0L, store.cursors().pullSequence(OTHER_GROUP, NODE_A));
     }
 
     public void deletesItem() {

@@ -4,7 +4,6 @@ import github.gtouming.itemsync.domain.compat.Compat;
 
 import github.gtouming.itemsync.domain.identity.DeviceId;
 import github.gtouming.itemsync.domain.identity.GroupId;
-import github.gtouming.itemsync.domain.identity.LogicalPath;
 import github.gtouming.itemsync.domain.identity.NodeId;
 import github.gtouming.itemsync.domain.identity.SyncRunId;
 import github.gtouming.itemsync.domain.model.ManifestEntry;
@@ -17,12 +16,10 @@ import github.gtouming.itemsync.sync.apply.PhysicalPathResolver;
 import github.gtouming.itemsync.sync.engine.SyncEngine;
 import github.gtouming.itemsync.sync.engine.SyncRunResult;
 import github.gtouming.itemsync.sync.engine.transport.BlobSources;
-import github.gtouming.itemsync.sync.engine.transport.ManifestSnapshot;
 import github.gtouming.itemsync.sync.engine.transport.RemoteSyncServer;
 import github.gtouming.itemsync.sync.engine.transport.TlsRemotePeer;
 import github.gtouming.itemsync.sync.plan.SyncPlanner;
 import github.gtouming.itemsync.sync.state.LocalReconciler;
-import github.gtouming.itemsync.sync.trust.PeerGroup;
 import github.gtouming.itemsync.sync.trigger.TriggerEngine;
 import github.gtouming.itemsync.transport.discovery.PresenceTracker;
 import github.gtouming.itemsync.transport.frame.Frame;
@@ -38,7 +35,6 @@ import github.gtouming.itemsync.transport.tls.TlsIdentity;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,7 +56,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * to it and asks the device to allow, revoke or report inbound connections of its own
  * group; closing a group never closes the device.
  */
-public final class GroupRuntime implements AutoCloseable, PeerGroup {
+public final class GroupRuntime implements AutoCloseable {
 
     /**
      * The device level collaborators shared by every group of one running node.
@@ -106,59 +102,16 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     private final ReentrantReadWriteLock manifestLock = new ReentrantReadWriteLock();
     private final Map<NodeId, PeerLink> peers = new ConcurrentHashMap<>();
     private final Map<String, PeerLink> peersByFingerprint = new ConcurrentHashMap<>();
-    private final Map<LogicalPath, VersionedEntry> manifestEntries = new ConcurrentHashMap<>();
+    private List<ManifestEntry> manifestEntries = Compat.list();
 
-    private volatile long manifestSequence;
     private volatile LogicalClock clock = LogicalClock.ZERO;
     private volatile IOException lastError;
 
-    public enum RemovalState { NONE, WAITING, READY, SYNC_FAILED }
-
-    private volatile RemovalState removal = RemovalState.NONE;
     private boolean running;
-    private boolean runFailed;
     private volatile boolean closed;
-    /** When the current removal request was made, so a stuck run cannot freeze the group. */
-    private volatile long removalRequestedAt;
-    /** A removal that waits this long is dropped, because the run it waited for is stuck. */
-    private static final java.time.Duration REMOVAL_TIMEOUT = java.time.Duration.ofMinutes(10);
 
-    /** Freezes new runs immediately; an already admitted run keeps its nested work. */
-    public synchronized RemovalState requestRemoval() {
-        if (closed) throw new IllegalStateException("the sync group is closed");
-        // A WAITING request whose run never ends, and a READY or SYNC_FAILED decision nobody
-        // came back to finish, both lapse: keeping them would leave the group frozen forever.
-        if (removal != RemovalState.NONE && expired()) {
-            removal = RemovalState.NONE;
-            removalRequestedAt = 0;
-        }
-        if (removal == RemovalState.NONE) {
-            removal = running ? RemovalState.WAITING : RemovalState.READY;
-            removalRequestedAt = System.nanoTime();
-        }
-        return removal;
-    }
-
-    private boolean expired() {
-        return removalRequestedAt != 0
-                && System.nanoTime() - removalRequestedAt > REMOVAL_TIMEOUT.toNanos();
-    }
-
-    public synchronized void cancelRemoval() {
-        removal = RemovalState.NONE;
-        removalRequestedAt = 0;
-    }
-
-    /**
-     * Reads the state without starting a removal. An expired WAITING reports NONE, so a caller
-     * asking "is this group still frozen?" is not told yes by a request that has lapsed.
-     */
-    public synchronized RemovalState removalState() {
-        if (removal != RemovalState.NONE && expired()) {
-            removal = RemovalState.NONE;
-            removalRequestedAt = 0;
-        }
-        return removal;
+    public synchronized boolean isRunning() {
+        return running;
     }
 
     public GroupRuntime(GroupId groupId, String displayName, Path root, DeviceContext device)
@@ -180,16 +133,15 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
         this.reconciler = new LocalReconciler(root, store, blobs, groupId, nodeId, paths, Instant::now);
         LocalApplier applier = new LocalApplier(root, store, blobs, paths, groupId, nodeId,
                 deviceId, Instant::now);
-        this.engine = new SyncEngine(reconciler, applier, new SyncPlanner(), store.cursors());
+        this.engine = new SyncEngine(reconciler, applier, new SyncPlanner());
         this.remoteSyncServer = new RemoteSyncServer(groupId,
-                (requestedGroup, sinceSequence) -> manifestSnapshot(sinceSequence),
+                requestedGroup -> manifestSnapshot(),
                 BlobSources.of(blobs));
         this.presence = new PresenceTracker(groupId, nodeId, Instant::now);
         reconciler.reconcile();
         refreshManifestCache();
     }
 
-    @Override
     public GroupId groupId() {
         return groupId;
     }
@@ -213,29 +165,24 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
         return presence;
     }
 
-    @Override
     public List<PresenceTracker.Presence> onlinePeers() {
         return presence.online();
     }
 
-    @Override
     public void allowClient(String fingerprint) {
         trustManager.allow(groupId, fingerprint);
     }
 
-    @Override
     public void revokeClient(String fingerprint) {
         trustManager.revoke(groupId, fingerprint);
         // group scoped: revoking this group must not close another group's connections
         server.closeConnections(groupId, fingerprint);
     }
 
-    @Override
     public boolean hasInboundConnection(String fingerprint) {
         return server.hasConnection(groupId, fingerprint);
     }
 
-    @Override
     public void removePeer(NodeId peerNodeId) {
         PeerLink link = peers.remove(peerNodeId);
         if (link != null) {
@@ -244,7 +191,6 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
         }
     }
 
-    @Override
     public boolean isConnected(NodeId peerNodeId) {
         PeerLink link = peers.get(peerNodeId);
         return link != null && link.remote.isConnected();
@@ -254,7 +200,6 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
         return lastError;
     }
 
-    @Override
     public void addPeer(NodeId peerNodeId, String host, int port,
                         String expectedServerFingerprint) throws IOException {
         TlsRemotePeer remote = TlsRemotePeer.connect(host, port, identity,
@@ -271,9 +216,8 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     public void notifyPeers() throws IOException {
         runSerialized(() -> {
             reconcileLocal();
-            long localSequence = store.items().currentSequence(groupId);
             for (PeerLink link : Compat.copyList(peers.values())) {
-                notifyIfNeeded(link, localSequence);
+                sendNotify(link);
             }
             return Compat.list();
         });
@@ -282,14 +226,15 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     public List<SyncRunResult> syncNow() throws IOException {
         return runSerialized(() -> {
             reconcileLocal();
-            long localSequence = store.items().currentSequence(groupId);
             Map<PeerLink, SyncRunResult> results = new LinkedHashMap<>();
             for (PeerLink link : Compat.copyList(peers.values())) {
                 results.put(link, engine.pullOnce(link.remote));
             }
             reconcileLocal();
-            for (PeerLink link : results.keySet()) {
-                notifyIfNeeded(link, localSequence);
+            for (Map.Entry<PeerLink, SyncRunResult> entry : results.entrySet()) {
+                if (entry.getValue().pendingPush() > 0) {
+                    sendNotify(entry.getKey());
+                }
             }
             return Compat.copyList(results.values());
         });
@@ -306,22 +251,12 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
                     requireAcceptingRuns();
                     running = true;
                     admitted = true;
-                    runFailed = false;
                 }
             }
             return work.run();
-        } catch (IOException | RuntimeException failure) {
-            if (nested || admitted) runFailed = true;
-            throw failure;
         } finally {
             if (admitted) {
                 synchronized (this) {
-                    if (removal == RemovalState.WAITING) {
-                        removal = runFailed ? RemovalState.SYNC_FAILED : RemovalState.READY;
-                        // Stamp the settled state too: a page that never comes back must not
-                        // leave the group frozen on a decision nobody is going to finish.
-                        removalRequestedAt = System.nanoTime();
-                    }
                     running = false;
                 }
             }
@@ -330,7 +265,7 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     }
 
     private void requireAcceptingRuns() throws IOException {
-        if (closed || removal != RemovalState.NONE) throw new IOException("sync group is not accepting runs");
+        if (closed) throw new IOException("sync group is closed");
     }
 
     public <T> T readSerialized(java.util.function.Supplier<T> work) {
@@ -362,18 +297,10 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
         }
     }
 
-    public ManifestSnapshot manifestSnapshot(long sinceSequence) {
+    public List<ManifestEntry> manifestSnapshot() {
         manifestLock.readLock().lock();
         try {
-            long sequence = manifestSequence;
-            long since = sinceSequence > sequence ? 0 : sinceSequence;
-            List<ManifestEntry> entries = new ArrayList<>();
-            for (VersionedEntry value : manifestEntries.values()) {
-                if (value.sequence() > since && value.sequence() <= sequence) {
-                    entries.add(value.entry());
-                }
-            }
-            return new ManifestSnapshot(Compat.copyList(entries), sequence);
+            return manifestEntries;
         } finally {
             manifestLock.readLock().unlock();
         }
@@ -383,7 +310,6 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     public void close() {
         synchronized (this) {
             closed = true;
-            removal = RemovalState.NONE;
         }
         for (PeerLink link : Compat.copyList(peers.values())) {
             link.remote.close();
@@ -406,7 +332,7 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
             return;
         }
         PeerLink link = peersByFingerprint.get(connection.peerFingerprint());
-        boolean accepted = !closed && removal == RemovalState.NONE && link != null && notify.groupId().equals(groupId);
+        boolean accepted = !closed && link != null && notify.groupId().equals(groupId);
         sendAck(connection, notify.runId(), accepted, accepted ? 0 : -1);
         if (!accepted) {
             return;
@@ -418,14 +344,15 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
         try {
             runSerialized(() -> {
                 reconcileLocal();
-                long localSequence = store.items().currentSequence(groupId);
-                engine.pullOnce(link.remote);
+                SyncRunResult result = engine.pullOnce(link.remote);
                 reconcileLocal();
-                notifyIfNeeded(link, localSequence);
+                if (result.pendingPush() > 0) {
+                    sendNotify(link);
+                }
                 return Compat.list();
             });
         } catch (IOException e) {
-            if (!closed && removal == RemovalState.NONE) lastError = e;
+            if (!closed) lastError = e;
         }
     }
 
@@ -437,36 +364,9 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     private void refreshManifestCache() {
         manifestLock.writeLock().lock();
         try {
-            long current = store.items().currentSequence(groupId);
-            long since = manifestSequence;
-            if (current < since) {
-                manifestEntries.clear();
-                since = 0;
-            }
-            if (current > since) {
-                for (MetadataStore.ItemRepository.ChangedItem changed
-                        : store.items().changedSince(groupId, since, current)) {
-                    ManifestEntry entry = reconciler.toEntry(changed.item());
-                    if (entry == null) {
-                        manifestEntries.remove(changed.item().logicalPath());
-                    } else {
-                        manifestEntries.put(entry.path(),
-                                new VersionedEntry(entry, changed.sequence()));
-                    }
-                }
-            }
-            manifestSequence = current;
+            manifestEntries = reconciler.manifest();
         } finally {
             manifestLock.writeLock().unlock();
-        }
-    }
-
-    private void notifyIfNeeded(PeerLink link, long localSequence) {
-        if (localSequence <= store.cursors().pushSequence(groupId, link.nodeId)) {
-            return;
-        }
-        if (sendNotify(link)) {
-            store.cursors().updatePush(groupId, link.nodeId, localSequence);
         }
     }
 
@@ -477,7 +377,6 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
                     VersionVector.empty()))));
             return true;
         } catch (IOException e) {
-            runFailed = true;
             lastError = e;
             return false;
         }
@@ -495,9 +394,6 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     private synchronized LogicalClock nextClock() {
         clock = clock.tick();
         return clock;
-    }
-
-    private record VersionedEntry(ManifestEntry entry, long sequence) {
     }
 
     private record PeerLink(NodeId nodeId, TlsRemotePeer remote, String fingerprint) {

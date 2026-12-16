@@ -10,8 +10,6 @@ import github.gtouming.itemsync.domain.model.ManifestEntry;
 import github.gtouming.itemsync.store.blob.FileSystemBlobStore;
 import github.gtouming.itemsync.store.metadata.jdbc.JdbcMetadataStore;
 import github.gtouming.itemsync.sync.apply.PathResolvers;
-import github.gtouming.itemsync.sync.engine.group.GroupRuntime.RemovalState;
-import github.gtouming.itemsync.sync.engine.transport.ManifestSnapshot;
 import github.gtouming.itemsync.sync.engine.transport.TlsRemotePeer;
 import github.gtouming.itemsync.transport.discovery.PeerAdvertisement;
 import github.gtouming.itemsync.transport.frame.Frame;
@@ -115,8 +113,9 @@ class SyncDeviceTest {
     }
 
     @Test
-    void removalWaitsForTheCurrentRunAndLeavesOtherGroupsAvailable() throws Exception {
+    void tracksRunningStateWithoutBlockingOtherGroups() throws Exception {
         var group = device.group(GROUP_A);
+        assertFalse(group.isRunning());
         var started = new CountDownLatch(1);
         var finish = new CountDownLatch(1);
         var worker = Executors.newSingleThreadExecutor();
@@ -132,38 +131,16 @@ class SyncDeviceTest {
                 return group.syncNow();
             }));
             assertTrue(started.await(5, TimeUnit.SECONDS));
-            assertEquals(RemovalState.WAITING, group.requestRemoval());
-            assertThrows(IOException.class, group::syncNow);
+            assertTrue(group.isRunning());
             device.group(GROUP_B).syncNow();
-            group.cancelRemoval();
-            assertEquals(RemovalState.NONE, group.removalState());
-            assertEquals(RemovalState.WAITING, group.requestRemoval());
             finish.countDown();
             current.get(5, TimeUnit.SECONDS);
-            assertEquals(RemovalState.READY, group.removalState());
-            assertThrows(IOException.class, group::notifyPeers);
-            group.cancelRemoval();
-            group.syncNow();
+            assertFalse(group.isRunning());
         } finally {
             finish.countDown();
             worker.shutdownNow();
             assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS));
         }
-    }
-
-    @Test
-    void failedNestedRunCannotAuthorizeRemovalEvenWhenTheTriggerHandlesItsException() throws Exception {
-        var group = device.group(GROUP_A);
-        group.runSerialized(() -> {
-            assertEquals(RemovalState.WAITING, group.requestRemoval());
-            assertThrows(IOException.class, () -> group.runSerialized(() -> { throw new IOException("sync failed"); }));
-            return List.of();
-        });
-        assertEquals(RemovalState.SYNC_FAILED, group.requestRemoval());
-        assertThrows(IOException.class, group::syncNow);
-        group.cancelRemoval();
-        group.syncNow();
-        assertEquals(RemovalState.READY, group.requestRemoval());
     }
 
     @Test
@@ -176,9 +153,9 @@ class SyncDeviceTest {
 
         try (TlsRemotePeer peerA = connect(GROUP_A, aliceIdentity);
              TlsRemotePeer peerB = connect(GROUP_B, bobIdentity)) {
-            assertEquals(List.of("a.txt"), paths(peerA.manifest(GROUP_A, 0L)),
+            assertEquals(List.of("a.txt"), paths(peerA.manifest(GROUP_A)),
                     "group A was not served by its own runtime");
-            assertEquals(List.of("b.txt"), paths(peerB.manifest(GROUP_B, 0L)),
+            assertEquals(List.of("b.txt"), paths(peerB.manifest(GROUP_B)),
                     "group B was not served by its own runtime");
 
             await(() -> device.hasInboundConnection(GROUP_A, aliceIdentity.fingerprint()),
@@ -199,14 +176,14 @@ class SyncDeviceTest {
         int port = device.port();
         var existing = device.group(GROUP_A);
         try (TlsRemotePeer peerA = connect(GROUP_A, aliceIdentity)) {
-            peerA.manifest(GROUP_A, 0L);
+            peerA.manifest(GROUP_A);
             device.addGroup(new SyncDevice.GroupConfig(OTHER_GROUP, "Added", root,
                     Set.of(bobIdentity.fingerprint()), (group, fingerprint) -> true));
             assertEquals(port, device.port());
             assertSame(existing, device.group(GROUP_A));
             assertEquals(Set.of(GROUP_A, GROUP_B, OTHER_GROUP), device.advertisement().groupIds());
             try (TlsRemotePeer added = connect(OTHER_GROUP, bobIdentity)) {
-                assertEquals(List.of("new.txt"), paths(added.manifest(OTHER_GROUP, 0L)));
+                assertEquals(List.of("new.txt"), paths(added.manifest(OTHER_GROUP)));
                 var status = PairingStatusClient.query("127.0.0.1", device.pairingPort(), aliceIdentity,
                         deviceIdentity.fingerprint(), OTHER_GROUP, NODE, DEVICE, Duration.ofSeconds(5));
                 assertTrue(status.response().trustsPeer());
@@ -216,10 +193,10 @@ class SyncDeviceTest {
             assertNull(device.group(OTHER_GROUP));
             assertEquals(Set.of(GROUP_A, GROUP_B), device.advertisement().groupIds());
             assertTrue(peerA.isConnected());
-            assertEquals(List.of(), paths(peerA.manifest(GROUP_A, 0L)));
+            assertEquals(List.of(), paths(peerA.manifest(GROUP_A)));
             assertThrows(IOException.class, () -> {
                 try (TlsRemotePeer removed = connect(OTHER_GROUP, bobIdentity)) {
-                    removed.manifest(OTHER_GROUP, 0L);
+                    removed.manifest(OTHER_GROUP);
                 }
             });
             assertThrows(IOException.class, () -> PairingStatusClient.query("127.0.0.1", device.pairingPort(),
@@ -243,7 +220,7 @@ class SyncDeviceTest {
         assertEquals(port, device.port());
         assertEquals(Set.of(OTHER_GROUP), device.advertisement().groupIds());
         try (TlsRemotePeer peer = connect(OTHER_GROUP, aliceIdentity)) {
-            assertEquals(List.of(), paths(peer.manifest(OTHER_GROUP, 0L)));
+            assertEquals(List.of(), paths(peer.manifest(OTHER_GROUP)));
         }
     }
 
@@ -254,7 +231,7 @@ class SyncDeviceTest {
         FrameHandler peerHandler = (connection, frame) -> {
             if (frame.type() == FrameType.MANIFEST_REQUEST) {
                 connection.send(new Frame(FrameType.MANIFEST_END,
-                        FramePayloads.encodeManifestEnd(new ManifestEnd(0, 0L))));
+                        FramePayloads.encodeManifestEnd(new ManifestEnd(0))));
             }
         };
         NotifyAcks acks = new NotifyAcks();
@@ -375,8 +352,8 @@ class SyncDeviceTest {
                 new Notify(runId, groupId, LogicalClock.ZERO, VersionVector.empty())));
     }
 
-    private static List<String> paths(ManifestSnapshot snapshot) {
-        return snapshot.entries().stream()
+    private static List<String> paths(List<ManifestEntry> entries) {
+        return entries.stream()
                 .map(ManifestEntry::path)
                 .map(path -> path.value())
                 .sorted()

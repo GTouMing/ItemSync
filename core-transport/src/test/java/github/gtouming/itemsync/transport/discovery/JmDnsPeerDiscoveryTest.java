@@ -65,26 +65,6 @@ class JmDnsPeerDiscoveryTest {
     }
 
     @Test
-    void acceptsTheLegacySingleGroupIdTxt() {
-        ServiceInfo info = ServiceInfo.create(JmDnsPeerDiscovery.SERVICE_TYPE, "device-a",
-                1234, 0, 0,
-                Map.of("nodeId", "node-a", "deviceId", "device-a", "groupId", GROUP.value(),
-                        "protocolVersion", "1", "fingerprint", "fp"));
-
-        DiscoveredPeer peer = JmDnsPeerDiscovery.toPeer(info);
-
-        assertNotNull(peer);
-        assertEquals(Set.of(GROUP), peer.groupIds());
-    }
-
-    @Test
-    void fallsBackToTheLegacyGroupIdWhenGroupIdsIsBlank() {
-        // a decoded TXT value can be blank even though a written empty value becomes "true"
-        assertEquals(Set.of(GROUP), JmDnsPeerDiscovery.groupIds(" ", GROUP.value()));
-        assertEquals(Set.of(), JmDnsPeerDiscovery.groupIds(null, null));
-    }
-
-    @Test
     void rejectsPeersWithoutAnyGroupId() {
         ServiceInfo info = ServiceInfo.create(JmDnsPeerDiscovery.SERVICE_TYPE, "device-a",
                 1234, 0, 0,
@@ -127,7 +107,7 @@ class JmDnsPeerDiscoveryTest {
     void defaultsMissingPairingPortToZero() {
         ServiceInfo info = ServiceInfo.create(JmDnsPeerDiscovery.SERVICE_TYPE, "device-a",
                 1234, 0, 0,
-                Map.of("nodeId", "node-a", "deviceId", "device-a", "groupId", GROUP.value(),
+                Map.of("nodeId", "node-a", "deviceId", "device-a", "groupIds", GROUP.value(),
                         "protocolVersion", "1", "fingerprint", "fp"));
 
         DiscoveredPeer peer = JmDnsPeerDiscovery.toPeer(info);
@@ -140,7 +120,7 @@ class JmDnsPeerDiscoveryTest {
     void defaultsInvalidPairingPortToZero() {
         ServiceInfo info = ServiceInfo.create(JmDnsPeerDiscovery.SERVICE_TYPE, "device-a",
                 1234, 0, 0,
-                Map.of("nodeId", "node-a", "deviceId", "device-a", "groupId", GROUP.value(),
+                Map.of("nodeId", "node-a", "deviceId", "device-a", "groupIds", GROUP.value(),
                         "protocolVersion", "1", "fingerprint", "fp",
                         "pairingPort", "not-a-port"));
 
@@ -161,7 +141,7 @@ class JmDnsPeerDiscoveryTest {
     @Test
     void rejectsInvalidProtocolVersion() {
         ServiceInfo info = ServiceInfo.create(JmDnsPeerDiscovery.SERVICE_TYPE, "device-a", 1234, 0, 0,
-                Map.of("nodeId", "node-a", "deviceId", "device-a", "groupId", GROUP.value(),
+                Map.of("nodeId", "node-a", "deviceId", "device-a", "groupIds", GROUP.value(),
                         "protocolVersion", "abc", "fingerprint", "fp"));
 
         assertNull(JmDnsPeerDiscovery.toPeer(info));

@@ -18,7 +18,6 @@ import github.gtouming.itemsync.domain.model.TriggerType;
 import github.gtouming.itemsync.platform.desktop.DesktopConfig;
 import github.gtouming.itemsync.platform.desktop.DesktopGroup;
 import github.gtouming.itemsync.platform.desktop.NioDirectoryWatcher;
-import github.gtouming.itemsync.platform.desktop.ProcessWatcher;
 import github.gtouming.itemsync.store.blob.BlobStore;
 import github.gtouming.itemsync.store.blob.FileSystemBlobStore;
 import github.gtouming.itemsync.store.metadata.GroupDataReset;
@@ -204,17 +203,6 @@ public final class DesktopService implements AutoCloseable {
                     engine.onDirectoryChanged(triggerId);
                 }
             }));
-            for (Trigger trigger : triggers) {
-                if (!trigger.enabled()) {
-                    continue;
-                }
-                TriggerConfig triggerConfig = TriggerConfigCodec.decode(trigger.configJson());
-                if (triggerConfig instanceof TriggerConfig.ProcessEvent process) {
-                    Consumer<String> callback = executable -> engine.onProcessEvent(trigger.id());
-                    watchers.add(new ProcessWatcher(process.executables(), callback, callback,
-                            Duration.ofSeconds(2)));
-                }
-            }
         } catch (Exception e) {
             watchers.forEach(DesktopService::closeQuietly);
             engine.close();
@@ -354,38 +342,15 @@ public final class DesktopService implements AutoCloseable {
                      String remoteTrust) {}
 
     /**
-     * Freezes new runs of one group and reports whether its current run has settled. The
-     * group keeps serving its peers until {@link #finishRemoval} closes it, so a removal that
-     * is cancelled or fails leaves the group exactly as it was.
-     */
-    public GroupRuntime.RemovalState requestManagementRemoval(GroupId groupId) {
-        GroupRuntime runtime = groupRuntimes().get(groupId);
-        return runtime == null ? GroupRuntime.RemovalState.NONE : runtime.requestRemoval();
-    }
-
-    /** Reads the removal state of one group without starting a removal. */
-    public GroupRuntime.RemovalState removalStateOf(GroupId groupId) {
-        GroupRuntime runtime = groupRuntimes().get(groupId);
-        return runtime == null ? GroupRuntime.RemovalState.NONE : runtime.removalState();
-    }
-
-    /** Undoes a pending removal so the group accepts runs again. */
-    public void cancelManagementRemoval(GroupId groupId) {
-        GroupRuntime runtime = groupRuntimes().get(groupId);
-        if (runtime != null) runtime.cancelRemoval();
-    }
-
-    /**
      * Closes one group and drops it from the running device and the persisted configuration.
-     * The caller must have seen {@link GroupRuntime.RemovalState#READY}; deleting while a run
-     * is in flight would fight that run for the shared metadata store.
+     * Refuses deletion while a sync run is currently in flight.
      */
-    synchronized void finishManagementRemoval(GroupId groupId) throws IOException {
+    synchronized void deleteGroup(GroupId groupId) throws IOException {
         if (closed) throw new IOException("the desktop service is closed");
         GroupSession session = sessionsByGroup.get(groupId);
         GroupRuntime runtime = groupRuntimes().get(groupId);
         if (session == null || runtime == null) throw new IllegalArgumentException("Unknown group");
-        if (runtime.removalState() != GroupRuntime.RemovalState.READY) {
+        if (runtime.isRunning()) {
             throw new IOException("the sync group still has a run in flight");
         }
         Map<GroupId, GroupSession> remaining = new LinkedHashMap<>(sessionsByGroup);
@@ -440,22 +405,6 @@ public final class DesktopService implements AutoCloseable {
         return device == null ? Map.of() : device.groups();
     }
 
-    /**
-     * Registers a listener that fires when a peer appears or disappears in one group. The
-     * listener runs on the discovery thread; callers must post to their UI thread.
-     */
-    public AutoCloseable addPresenceListener(GroupId groupId, Runnable listener) {
-        return requireSession(groupId).runtime().presenceTracker().addListener(listener);
-    }
-
-    /**
-     * Syncs the first group, like the single-group window always did.
-     */
-    public List<SyncRunResult> syncNow() throws IOException {
-        GroupSession session = firstSessionOrNull();
-        return session == null ? List.of() : syncNow(session);
-    }
-
     public List<SyncRunResult> syncNow(GroupId groupId) throws IOException {
         return syncNow(requireSession(groupId));
     }
@@ -472,67 +421,10 @@ public final class DesktopService implements AutoCloseable {
         return List.copyOf(combined);
     }
 
-    public List<PresenceTracker.Presence> onlinePeers() {
-        GroupSession session = firstSessionOrNull();
-        return session == null ? List.of() : session.peerTrust().onlinePeers();
-    }
-
-    public List<PresenceTracker.Presence> onlinePeers(GroupId groupId) {
-        return requireSession(groupId).peerTrust().onlinePeers();
-    }
-
-    public List<PeerTrustCoordinator.PeerView> peerViews() {
-        GroupSession session = firstSessionOrNull();
-        return session == null ? List.of() : peerViews(session.group().id(), true);
-    }
-
-    public List<PeerTrustCoordinator.PeerView> peerViews(boolean forceRefresh) {
-        GroupSession session = firstSessionOrNull();
-        return session == null ? List.of() : peerViews(session.group().id(), forceRefresh);
-    }
-
-    public List<PeerTrustCoordinator.PeerView> peerViews(GroupId groupId) {
-        return peerViews(groupId, true);
-    }
-
     public List<PeerTrustCoordinator.PeerView> peerViews(GroupId groupId, boolean forceRefresh) {
         GroupSession session = requireSession(groupId);
         List<PeerTrustCoordinator.PeerView> online = session.peerTrust().peerViews(forceRefresh);
         return mergeKnownDevices(session, online);
-    }
-
-    public boolean isTrusted(DiscoveredPeer peer) {
-        GroupSession session = firstSessionOrNull();
-        return session != null && session.peerTrust().isTrusted(peer);
-    }
-
-    public boolean isTrusted(GroupId groupId, DiscoveredPeer peer) {
-        return requireSession(groupId).peerTrust().isTrusted(peer);
-    }
-
-    public boolean isConnected(DiscoveredPeer peer) {
-        GroupSession session = firstSessionOrNull();
-        return session != null && session.peerTrust().isConnected(peer);
-    }
-
-    public boolean isConnected(GroupId groupId, DiscoveredPeer peer) {
-        return requireSession(groupId).peerTrust().isConnected(peer);
-    }
-
-    public void trustPeer(DiscoveredPeer peer) throws IOException {
-        requireFirstSession().peerTrust().trustPeer(peer);
-    }
-
-    public void trustPeer(GroupId groupId, DiscoveredPeer peer) throws IOException {
-        requireSession(groupId).peerTrust().trustPeer(peer);
-    }
-
-    public void untrustPeer(DiscoveredPeer peer) throws IOException {
-        requireFirstSession().peerTrust().untrustPeer(peer);
-    }
-
-    public void untrustPeer(GroupId groupId, DiscoveredPeer peer) throws IOException {
-        requireSession(groupId).peerTrust().untrustPeer(peer);
     }
 
     /**
@@ -746,18 +638,8 @@ public final class DesktopService implements AutoCloseable {
         return updated;
     }
 
-    public List<ConflictResolver.ConflictView> openConflicts() {
-        GroupSession session = firstSessionOrNull();
-        return session == null ? List.of() : openConflicts(session);
-    }
-
     public List<ConflictResolver.ConflictView> openConflicts(GroupId groupId) {
         return openConflicts(requireSession(groupId));
-    }
-
-    public void resolveConflict(ConflictId id, ConflictResolver.Resolution resolution)
-            throws IOException {
-        resolveConflict(requireFirstSession(), id, resolution);
     }
 
     public void resolveConflict(GroupId groupId, ConflictId id,
@@ -765,26 +647,12 @@ public final class DesktopService implements AutoCloseable {
         resolveConflict(requireSession(groupId), id, resolution);
     }
 
-    public List<VersionHistoryService.ItemView> historyItems() {
-        GroupSession session = firstSessionOrNull();
-        return session == null ? List.of() : historyItems(session);
-    }
-
     public List<VersionHistoryService.ItemView> historyItems(GroupId groupId) {
         return historyItems(requireSession(groupId));
     }
 
-    public List<FileVersion> versions(ItemId itemId) {
-        GroupSession session = firstSessionOrNull();
-        return session == null ? List.of() : versions(session, itemId);
-    }
-
     public List<FileVersion> versions(GroupId groupId, ItemId itemId) {
         return versions(requireSession(groupId), itemId);
-    }
-
-    public void restoreVersion(ItemId itemId, VersionId versionId) throws IOException {
-        restoreVersion(requireFirstSession(), itemId, versionId);
     }
 
     public void restoreVersion(GroupId groupId, ItemId itemId, VersionId versionId)
@@ -807,18 +675,6 @@ public final class DesktopService implements AutoCloseable {
      */
     public Status status(GroupId groupId) {
         return status(requireSession(groupId));
-    }
-
-    /**
-     * The last error of the first group, falling back to the failures of the shared sync port.
-     */
-    public IOException lastError() {
-        GroupSession session = firstSessionOrNull();
-        return session == null ? deviceError() : lastError(session);
-    }
-
-    public IOException lastError(GroupId groupId) {
-        return lastError(requireSession(groupId));
     }
 
     @Override
@@ -943,14 +799,6 @@ public final class DesktopService implements AutoCloseable {
 
     private GroupSession firstSessionOrNull() {
         return sessionsByGroup.values().stream().findFirst().orElse(null);
-    }
-
-    private GroupSession requireFirstSession() {
-        GroupSession session = firstSessionOrNull();
-        if (session == null) {
-            throw new IllegalStateException("desktop configuration has no sync group");
-        }
-        return session;
     }
 
     private GroupSession requireSession(GroupId groupId) {

@@ -40,16 +40,6 @@ public class AndroidMetadataStoreContractTest {
     }
 
     @Test
-    public void storesFindsAndDeletesPeer() {
-        conformance.storesFindsAndDeletesPeer();
-    }
-
-    @Test
-    public void peerUpsertReplacesExistingRow() {
-        conformance.peerUpsertReplacesExistingRow();
-    }
-
-    @Test
     public void storesGroupAndUpdatesLogicalClock() {
         conformance.storesGroupAndUpdatesLogicalClock();
     }
@@ -77,21 +67,6 @@ public class AndroidMetadataStoreContractTest {
     @Test
     public void pagesItemsAfterCursor() {
         conformance.pagesItemsAfterCursor();
-    }
-
-    @Test
-    public void advancesItemChangeSequenceAndReturnsOnlyChangedItems() {
-        conformance.advancesItemChangeSequenceAndReturnsOnlyChangedItems();
-    }
-
-    @Test
-    public void keepsChangeSequencesIsolatedPerGroup() {
-        conformance.keepsChangeSequencesIsolatedPerGroup();
-    }
-
-    @Test
-    public void storesAndUpdatesManifestCursors() {
-        conformance.storesAndUpdatesManifestCursors();
     }
 
     @Test

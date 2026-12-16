@@ -59,22 +59,6 @@ public final class SyncPlanner {
         return Compat.copyList(actions);
     }
 
-    public List<SyncAction> planPartial(Map<LogicalPath, ManifestEntry> local,
-                                        Collection<ManifestEntry> remoteEntries) {
-        Objects.requireNonNull(local, "local");
-        Objects.requireNonNull(remoteEntries, "remoteEntries");
-
-        Map<LogicalPath, ManifestEntry> remote = remoteMap(remoteEntries);
-        List<SyncAction> actions = new ArrayList<>();
-        for (ManifestEntry remoteEntry : remote.values()) {
-            SyncAction action = decide(local.get(remoteEntry.path()), remoteEntry);
-            if (!(action instanceof SyncAction.Skip)) {
-                actions.add(action);
-            }
-        }
-        return Compat.copyList(actions);
-    }
-
     private static Map<LogicalPath, ManifestEntry> remoteMap(
             Collection<ManifestEntry> remoteEntries) {
         Map<LogicalPath, ManifestEntry> remote = new LinkedHashMap<>();

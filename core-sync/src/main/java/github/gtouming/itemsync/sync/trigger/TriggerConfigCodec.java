@@ -14,7 +14,6 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.EnumSet;
-import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
 
@@ -44,18 +43,6 @@ public final class TriggerConfigCodec {
             json.addProperty("type", "directory");
             return GSON.toJson(json);
         }
-        if (config instanceof TriggerConfig.ProcessEvent process) {
-            JsonObject json = new JsonObject();
-            json.addProperty("type", "process");
-            JsonArray executables = new JsonArray();
-            for (String executable : process.executables()) {
-                executables.add(executable);
-            }
-            json.add("executables", executables);
-            json.addProperty("onStart", process.onStart());
-            json.addProperty("onStop", process.onStop());
-            return GSON.toJson(json);
-        }
         throw new IllegalArgumentException("unknown trigger config: " + config);
     }
 
@@ -74,10 +61,6 @@ public final class TriggerConfigCodec {
         return switch (type) {
             case "alarm" -> new TriggerConfig.Alarm(decodeAlarm(object));
             case "directory" -> new TriggerConfig.DirectoryChange();
-            case "process" -> new TriggerConfig.ProcessEvent(
-                    decodeExecutables(object),
-                    bool(object, "onStart"),
-                    bool(object, "onStop"));
             default -> throw new IllegalArgumentException("unknown trigger type: " + type);
         };
     }
@@ -104,34 +87,11 @@ public final class TriggerConfigCodec {
         return new AlarmSchedule(days, time, zone);
     }
 
-    private static Set<String> decodeExecutables(JsonObject object) {
-        JsonElement element = object.get("executables");
-        if (element == null || !element.isJsonArray()) {
-            throw new IllegalArgumentException("process trigger needs an executables array");
-        }
-        Set<String> executables = new LinkedHashSet<>();
-        for (JsonElement item : element.getAsJsonArray()) {
-            if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()) {
-                throw new IllegalArgumentException("executable must be a string");
-            }
-            executables.add(item.getAsString().toLowerCase(Locale.ROOT));
-        }
-        return executables;
-    }
-
     private static String string(JsonObject object, String name) {
         JsonElement element = object.get(name);
         if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
             throw new IllegalArgumentException("missing string field: " + name);
         }
         return element.getAsString();
-    }
-
-    private static boolean bool(JsonObject object, String name) {
-        JsonElement element = object.get(name);
-        if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isBoolean()) {
-            throw new IllegalArgumentException("missing boolean field: " + name);
-        }
-        return element.getAsBoolean();
     }
 }

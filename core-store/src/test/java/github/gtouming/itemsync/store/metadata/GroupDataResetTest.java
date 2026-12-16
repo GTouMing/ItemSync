@@ -55,7 +55,6 @@ class GroupDataResetTest {
             assertEquals(0, store.versions().recent(item(GROUP_A), 10).size());
             assertTrue(store.tombstones().find(item(GROUP_A)).isEmpty());
             assertTrue(store.conflicts().findByItem(item(GROUP_A)).isEmpty());
-            assertEquals(0, store.cursors().pullSequence(GROUP_A, NODE));
             assertTrue(store.runs().recent(GROUP_A, 10).isEmpty());
             assertEquals(1, store.triggers().findByGroup(GROUP_A).size(),
                     "a root reset keeps the sync rules");
@@ -101,7 +100,6 @@ class GroupDataResetTest {
         store.tombstones().upsert(new Tombstone(item(group), VersionVector.empty(), T0, NODE));
         store.conflicts().insert(new Conflict(ConflictId.of("conflict-" + suffix), item(group),
                 null, null, VersionVector.empty(), null, T0, null));
-        store.cursors().updatePull(group, NODE, 7);
         store.runs().insert(new SyncRun(SyncRunId.of("run-" + suffix), group, null, NODE,
                 SyncRunState.COMPLETED, T0, T0, "{}", null));
         store.triggers().upsert(new Trigger(TriggerId.of("trigger-" + suffix), group,
