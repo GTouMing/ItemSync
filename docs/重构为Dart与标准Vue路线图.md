@@ -23,7 +23,7 @@
 - [x] 将同步组两步冻结等待删除（`RemovalState`、`requestRemoval` / `cancelRemoval`、`/groups/{id}/removal` 轮询）简化为“二次确认 + 直接 `/groups/{id}/delete`（同步中返回 409）”。
 - [x] 验证通过：`web/` 39 项单元测试与构建、Gradle 全模块单元测试通过。
 
-### 1.2 下一批逻辑简化重点（进行中，按顺序推进）
+### 1.2 下一批逻辑简化重点（已完成）
 
 - [x] **清理历史配置与迁移兼容逻辑**（已完成并验证）
   - 移除 `DesktopConfig` / `AndroidSyncConfig` 中旧单组配置格式兼容与自动迁移代码。
@@ -31,8 +31,8 @@
   - 将 `MetadataMigrations`（`001`–`004` 四步历史迁移脚本）合并为单一干净的 `001_init.sql` Schema。
 - [x] **收敛增量清单变更日志（`sinceSequence` / `ManifestCursor`）**（已完成并验证）
   - 移除 `item_change` / `sync_cursor` 表、`CursorRepository`、`ManifestSnapshot`、`sinceSequence` / `sequence` 协议字段与 `planPartial` 增量规划分支，统一为全量清单对比，并在 `pendingPush > 0` 时通知对端。
-- [ ] **固化统一管理接口契约文档**
-  - 将精简后的桌面端 `ManagementHttp` 与 Android 端 `ManagementSession` 路由、请求体、状态码与 JSON 结构整理为统一契约文档，作为阶段二 Dart 本地 HTTP 服务与阶段三标准 Vue 演示端的唯一接口基准。
+- [x] **固化统一管理接口契约文档**（已完成）
+  - 已沉淀至 [管理接口契约.md](管理接口契约.md)，统一记录认证会话、同步组、设备与信任、同步/冲突/版本历史、规则与本机设置全部路由及状态码，作为阶段二 Dart 本地 HTTP 服务与阶段三标准 Vue 演示端的接口基准。
 
 **阶段一验收标准**：现有 Java 单元测试与 `web/` 前端测试全部通过；管理接口契约清晰无历史兼容分支。
 
