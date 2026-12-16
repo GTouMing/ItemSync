@@ -1,0 +1,25 @@
+name: itemsync_app
+description: "ItemSync cross-platform LAN bidirectional file sync client (Windows & Android)."
+publish_to: 'none'
+
+version: 2.0.0-alpha.1+1
+
+environment:
+  sdk: ^3.6.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  itemsync_core:
+    path: ../packages/itemsync_core
+  path: ^1.9.1
+  path_provider: ^2.1.5
+  sqlite3_flutter_libs: ^0.5.32
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

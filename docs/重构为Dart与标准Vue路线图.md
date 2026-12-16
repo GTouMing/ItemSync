@@ -73,10 +73,11 @@ web/                      # 标准 Vue 3 + Vite 课程设计演示端（阶段�
    - [x] 双节点端到端同步、冲突解决、版本恢复与 HTTP 管理集成测试。
 3. **渐进移除旧 Java/Gradle 目录（已完成）**
    - [x] 在 `v2-dart` 上移除旧 Java/Gradle 模块（`master` 分支完整保留阶段一 Java 基线）。
-4. **Flutter 主交互端（`app/`，待执行）**
-   - 桌面宽屏双栏 + 移动单栏响应式界面：解锁/设置密码、同步组管理、设备在线与双向信任、立即同步、冲突处理、版本历史恢复、同步规则、本机设置。
-   - Windows 集成：系统托盘（打开窗口/全部同步/退出）、开机自启、锁屏撤销管理会话、关闭窗口后台常驻。
-   - Android 集成：极薄原生 Kotlin/Java 层提供 `SyncForegroundService` 前台保活、`WifiManager.MulticastLock` 组播锁、存储权限与系统锁屏广播。
+4. **Flutter 主交互端（`app/`，已完成核心实现）**
+   - [x] 桌面宽屏双栏 + 移动单栏响应式界面：解锁/设置密码、同步组管理、设备在线与双向信任、立即同步、冲突处理、版本历史恢复、同步规则、本机设置。
+   - [x] 桌面端自动启动回环 `ManagementHttpServer`，供标准 Vue 演示端直连联调。
+   - [x] Android 极薄原生 Kotlin 层：`SyncForegroundService` 前台保活、`WifiManager.MulticastLock` 组播锁与 `MethodChannel` 桥接。
+   - [ ] Windows 系统托盘与开机自启注册表集成（按需后续补充）。
 
 **阶段二验收标准**：`dart test` 全量通过；Windows 与 Android 双端可在局域网内互相发现、建立双向信任并完成双向文件同步、冲突处理与版本恢复。
 

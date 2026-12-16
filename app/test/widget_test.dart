@@ -1,0 +1,252 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:itemsync_app/main.dart';
+import 'package:itemsync_app/state/app_controller.dart';
+import 'package:itemsync_core/itemsync_core.dart';
+import 'package:path/path.dart' as p;
+
+/// 用于快速、确定性 Widget 测试的内存管理后端。
+final class _InMemoryBackend implements ManagementBackend {
+  String? _password;
+  final List<ManagementGroupRow> _groups = [];
+  final Map<String, String> _roots = {};
+  final Map<String, List<Map<String, Object?>>> _history = {};
+  final Map<String, List<Map<String, Object?>>> _rules = {};
+
+  @override
+  bool get hasLocalPassword => _password != null;
+
+  @override
+  Future<void> setLocalPassword(String password) async => _password = password;
+
+  @override
+  Future<bool> verifyLocalPassword(String password) async => _password == password;
+
+  @override
+  List<ManagementGroupRow> groups() => List.unmodifiable(_groups);
+
+  @override
+  Future<GroupId> createGroup(String name, String rootPath) async {
+    final id = GroupId.parse('abcd1234');
+    _groups.add(ManagementGroupRow(id: id.value, name: name, enabled: true));
+    _roots[id.value] = rootPath;
+    _history[id.value] = [
+      {'id': 'item-1', 'path': 'report.md'},
+    ];
+    _rules[id.value] = [];
+    return id;
+  }
+
+  @override
+  Future<GroupId> joinGroup(GroupId id, String name, String rootPath) async {
+    _groups.add(ManagementGroupRow(id: id.value, name: name, enabled: true));
+    _roots[id.value] = rootPath;
+    return id;
+  }
+
+  @override
+  Future<String> renameGroup(GroupId id, String newName) async => newName;
+
+  @override
+  Future<Map<String, Object?>> setGroupEnabled(GroupId id, bool enabled) async =>
+      {'group': id.value, 'enabled': enabled};
+
+  @override
+  Future<Map<String, Object?>> changeGroupRoot(GroupId id, String newRootPath) async {
+    _roots[id.value] = newRootPath;
+    return {'group': id.value, 'root': newRootPath};
+  }
+
+  @override
+  Future<void> deleteGroup(GroupId id) async {
+    _groups.removeWhere((g) => g.id == id.value);
+  }
+
+  @override
+  Future<List<ManagementDeviceRow>> devices(GroupId id) async => const [];
+
+  @override
+  Future<List<ManagementDeviceRow>> setDeviceTrust(
+          GroupId id, DeviceId deviceId, bool trusted) async =>
+      const [];
+
+  @override
+  Future<Map<String, Object?>> nodeStatus() async => const {
+        'nodeId': 'node-test',
+        'deviceId': 'dev-test',
+        'displayName': 'Test-PC',
+        'fingerprint': 'abcd',
+        'port': 47800,
+      };
+
+  @override
+  Future<Map<String, Object?>> groupStatus(GroupId id) async => {
+        'running': true,
+        'group': id.value,
+        'root': _roots[id.value] ?? '',
+        'port': 47800,
+        'openConflicts': 0,
+        'trustWarning': false,
+      };
+
+  @override
+  Future<List<SyncRunResult>> syncGroup(GroupId id) async => const [];
+
+  @override
+  Future<List<SyncRunResult>> syncAll() async => const [];
+
+  @override
+  List<Map<String, Object?>> openConflicts(GroupId id) => const [];
+
+  @override
+  Future<List<Map<String, Object?>>> resolveConflict(
+    GroupId id,
+    ConflictId conflictId,
+    ConflictResolution resolution,
+  ) async =>
+      const [];
+
+  @override
+  List<Map<String, Object?>> historyItems(GroupId id) => _history[id.value] ?? const [];
+
+  @override
+  List<Map<String, Object?>> versions(GroupId id, ItemId itemId) => const [];
+
+  @override
+  Future<List<Map<String, Object?>>> restoreVersion(
+    GroupId id,
+    ItemId itemId,
+    VersionId versionId,
+  ) async =>
+      const [];
+
+  @override
+  List<Map<String, Object?>> rules(GroupId id) => _rules[id.value] ?? const [];
+
+  @override
+  Future<List<Map<String, Object?>>> addRule(GroupId id, TriggerConfig config) async {
+    final list = _rules.putIfAbsent(id.value, () => []);
+    list.add({
+      'id': 'rule-1',
+      'enabled': true,
+      'kind': 'directory',
+      'config': config.toJson(),
+      'readable': '目录内容变化时自动同步',
+    });
+    return list;
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> setRuleEnabled(
+          GroupId id, TriggerId ruleId, bool enabled) async =>
+      rules(id);
+
+  @override
+  Future<List<Map<String, Object?>>> deleteRule(GroupId id, TriggerId ruleId) async => const [];
+
+  @override
+  Future<Map<String, Object?>?> readAutostart() async => null;
+
+  @override
+  Future<Map<String, Object?>?> updateAutostart(bool enabled) async => null;
+
+  @override
+  String get dataDirPath => '/tmp/itemsync';
+
+  @override
+  Future<bool> openDataDir() async => false;
+
+  @override
+  Future<String?> pickDirectory() async => null;
+}
+
+void main() {
+  testWidgets('ItemSyncApp UI flow: setup, create group, navigate tabs, lock and unlock',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final controller = AppController(
+      backend: _InMemoryBackend(),
+      managementHttpOrigin: Uri.parse('http://127.0.0.1:48080'),
+    );
+
+    await tester.pumpWidget(ItemSyncApp(controller: controller));
+    expect(find.text('首次启动请设置本机管理密码'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('lock_password_field')), 'secret-123');
+    await tester.enterText(find.byKey(const Key('lock_confirm_field')), 'secret-123');
+    await tester.tap(find.byKey(const Key('lock_submit_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('同步组 (0/5)'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('create_group_button')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('group_name_field')), '课程设计');
+    await tester.enterText(find.byKey(const Key('group_root_field')), r'C:\Sync\Course');
+    await tester.tap(find.byKey(const Key('group_dialog_submit')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('同步组 (1/5)'), findsOneWidget);
+    expect(find.text('课程设计'), findsWidgets);
+
+    await tester.tap(find.text('版本历史'));
+    await tester.pumpAndSettle();
+    expect(find.text('report.md'), findsOneWidget);
+
+    await tester.tap(find.text('本机设置'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('http://127.0.0.1:48080'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('锁定界面'));
+    await tester.pumpAndSettle();
+    expect(find.text('输入本机管理密码以解锁同步控制台'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('lock_password_field')), 'secret-123');
+    await tester.tap(find.byKey(const Key('lock_submit_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('同步组 (1/5)'), findsOneWidget);
+  });
+
+  test('AppController integrates with real ItemSyncNode and LocalManagementBackend', () async {
+    final tempRoot = await Directory.systemTemp.createTemp('itemsync_ctrl_it_');
+    final dataDir = Directory(p.join(tempRoot.path, 'data'));
+    final syncDir = Directory(p.join(tempRoot.path, 'docs'));
+    await syncDir.create(recursive: true);
+    final docFile = File(p.join(syncDir.path, 'report.md'));
+    await docFile.writeAsString('# 课程设计报告');
+
+    final node = await ItemSyncNode.open(dataDir: dataDir, displayName: 'Integration-PC');
+    await node.start(bindAddress: InternetAddress.loopbackIPv4, enableDiscovery: false);
+    final controller = AppController(backend: LocalManagementBackend(node: node));
+
+    try {
+      expect(controller.needsSetup, isTrue);
+      expect(await controller.setupPassword('pass-2026'), isTrue);
+      expect(controller.unlocked, isTrue);
+
+      expect(await controller.createGroup('课程设计', syncDir.path), isTrue);
+      expect(controller.groups, hasLength(1));
+
+      expect(await controller.syncSelectedGroup(), isTrue);
+      expect(controller.historyItems.map((e) => e['path']), contains('report.md'));
+
+      expect(await controller.addRule(const DirectoryTriggerConfig()), isTrue);
+      expect(controller.rules, hasLength(1));
+
+      expect(await controller.deleteSelectedGroup(), isTrue);
+      expect(controller.groups, isEmpty);
+      expect(await docFile.exists(), isTrue);
+    } finally {
+      await node.close();
+      if (await tempRoot.exists()) {
+        await tempRoot.delete(recursive: true);
+      }
+    }
+  });
+}
