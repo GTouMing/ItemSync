@@ -57,40 +57,31 @@ public final class AndroidSyncConfig {
         }
     }
 
-    /**
-     * The persisted groups in creation order. A legacy single-group installation is returned
-     * as one group until the next save writes the group list.
-     */
+    /** The persisted groups in creation order. */
     public List<AndroidGroup> groups() {
         int count = prefs.getInt(GROUPS_COUNT, -1);
-        if (count >= 0) {
-            if (count > MAX_GROUPS) {
-                throw new IllegalArgumentException(
-                        GROUPS_COUNT + " out of range: " + count);
-            }
-            List<AndroidGroup> groups = new ArrayList<>(count);
-            for (int index = 1; index <= count; index++) {
-                String prefix = "group." + index + ".";
-                String rawId = prefs.getString(prefix + "id", null);
-                String rawRoot = prefs.getString(prefix + "root", null);
-                if (rawId == null || rawId.trim().isEmpty()
-                        || rawRoot == null || rawRoot.trim().isEmpty()) {
-                    throw new IllegalArgumentException(
-                            "missing sync group entry: " + prefix);
-                }
-                groups.add(new AndroidGroup(GroupId.parse(rawId),
-                        prefs.getString(prefix + "name", null), rawRoot,
-                        prefs.getBoolean(prefix + "enabled", true)));
-            }
-            return validate(groups);
-        }
-        String rawGroup = prefs.getString("group", null);
-        String rawRoot = prefs.getString("root", null);
-        if (rawGroup == null || rawGroup.trim().isEmpty()
-                || rawRoot == null || rawRoot.trim().isEmpty()) {
+        if (count < 0) {
             return List.of();
         }
-        return List.of(new AndroidGroup(GroupId.parse(rawGroup), null, rawRoot));
+        if (count > MAX_GROUPS) {
+            throw new IllegalArgumentException(
+                    GROUPS_COUNT + " out of range: " + count);
+        }
+        List<AndroidGroup> groups = new ArrayList<>(count);
+        for (int index = 1; index <= count; index++) {
+            String prefix = "group." + index + ".";
+            String rawId = prefs.getString(prefix + "id", null);
+            String rawRoot = prefs.getString(prefix + "root", null);
+            if (rawId == null || rawId.trim().isEmpty()
+                    || rawRoot == null || rawRoot.trim().isEmpty()) {
+                throw new IllegalArgumentException(
+                        "missing sync group entry: " + prefix);
+            }
+            groups.add(new AndroidGroup(GroupId.parse(rawId),
+                    prefs.getString(prefix + "name", null), rawRoot,
+                    prefs.getBoolean(prefix + "enabled", true)));
+        }
+        return validate(groups);
     }
 
     public boolean hasGroups() {
@@ -141,16 +132,9 @@ public final class AndroidSyncConfig {
         return prefs.getString("fingerprint", "");
     }
 
-    /**
-     * NUK for the TLS identity. Legacy installs reuse the old encrypted identity
-     * password; fresh installs get a random 32-byte NUK. The GUI password is
-     * never used here.
-     */
+    /** NUK for the TLS identity. Fresh installs get a random 32-byte NUK. */
     public char[] identitySecret() {
         String encrypted = prefs.getString("nuk", "");
-        if (encrypted.isEmpty()) {
-            encrypted = prefs.getString("password", "");
-        }
         if (!encrypted.isEmpty()) {
             try {
                 return secrets.decrypt(encrypted).toCharArray();
@@ -218,18 +202,6 @@ public final class AndroidSyncConfig {
             editor.remove(prefix + "name");
             editor.remove(prefix + "root");
             editor.remove(prefix + "enabled");
-        }
-        // Legacy peer pinning is replaced by the per-group trust store.
-        editor.remove("root-id");
-        editor.remove("peers");
-        editor.remove("expect");
-        if (validated.isEmpty()) {
-            editor.remove("group");
-            editor.remove("root");
-        } else {
-            // Legacy keys keep the CLI/admin provider and older builds working.
-            editor.putString("group", validated.get(0).id().value());
-            editor.putString("root", validated.get(0).rootPath());
         }
         editor.putInt("port", port);
         editor.putInt("interval", intervalSeconds);

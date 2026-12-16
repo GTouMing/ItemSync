@@ -98,17 +98,4 @@ public class AndroidSyncConfigTest {
                 47800, 300));
         assertTrue(config.groups().isEmpty());
     }
-
-    @Test
-    public void saveRemovesLegacyPeerKeys() {
-        prefs.edit()
-                .putString("peers", "127.0.0.1:47800:fp")
-                .putString("expect", "fp")
-                .commit();
-
-        config.save("root-path", "group001", 47800, 300);
-
-        assertFalse(prefs.contains("peers"));
-        assertFalse(prefs.contains("expect"));
-    }
 }

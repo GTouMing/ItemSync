@@ -8,47 +8,59 @@ CREATE TABLE IF NOT EXISTS peer (
 );
 
 CREATE TABLE IF NOT EXISTS sync_group (
-    id            TEXT PRIMARY KEY,
-    name          TEXT,
-    logical_clock INTEGER NOT NULL DEFAULT 0,
-    created_at    INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS group_member (
-    group_id     TEXT NOT NULL,
-    node_id      TEXT NOT NULL,
-    display_name TEXT,
-    consent      INTEGER NOT NULL DEFAULT 0,
-    blocked      INTEGER NOT NULL DEFAULT 0,
-    joined_at    INTEGER,
-    PRIMARY KEY (group_id, node_id)
-);
-
-CREATE TABLE IF NOT EXISTS sync_root (
     id              TEXT PRIMARY KEY,
-    group_id        TEXT NOT NULL,
-    physical_path   TEXT NOT NULL,
+    name            TEXT,
+    logical_clock   INTEGER NOT NULL DEFAULT 0,
+    created_at      INTEGER NOT NULL,
+    physical_path   TEXT NOT NULL DEFAULT '',
     display_name    TEXT,
-    ignore_snapshot TEXT,
-    created_at      INTEGER NOT NULL
+    ignore_snapshot TEXT
+);
+
+CREATE TABLE IF NOT EXISTS group_device (
+    group_id         TEXT NOT NULL,
+    device_id        TEXT NOT NULL,
+    display_name     TEXT,
+    cert_fingerprint TEXT NOT NULL,
+    last_seen_at     INTEGER,
+    known_at         INTEGER NOT NULL,
+    PRIMARY KEY (group_id, device_id)
 );
 
 CREATE TABLE IF NOT EXISTS item (
     id                 TEXT PRIMARY KEY,
-    root_id            TEXT NOT NULL,
+    group_id           TEXT NOT NULL,
     logical_path       TEXT NOT NULL,
     kind               TEXT NOT NULL,
     current_version_id TEXT,
     deleted_at         INTEGER,
-    UNIQUE (root_id, logical_path)
+    UNIQUE (group_id, logical_path)
 );
 
 CREATE TABLE IF NOT EXISTS item_vector (
-    root_id      TEXT NOT NULL,
+    group_id     TEXT NOT NULL,
     logical_path TEXT NOT NULL,
     node_id      TEXT NOT NULL,
     counter      INTEGER NOT NULL,
-    PRIMARY KEY (root_id, logical_path, node_id)
+    PRIMARY KEY (group_id, logical_path, node_id)
+);
+
+CREATE TABLE IF NOT EXISTS item_change (
+    seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id     TEXT NOT NULL,
+    logical_path TEXT NOT NULL,
+    UNIQUE (group_id, logical_path)
+);
+
+CREATE INDEX IF NOT EXISTS idx_item_change_group_seq
+    ON item_change (group_id, seq);
+
+CREATE TABLE IF NOT EXISTS sync_cursor (
+    group_id      TEXT NOT NULL,
+    node_id       TEXT NOT NULL,
+    pull_sequence INTEGER NOT NULL DEFAULT 0,
+    push_sequence INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (group_id, node_id)
 );
 
 CREATE TABLE IF NOT EXISTS version (
@@ -79,7 +91,8 @@ CREATE TABLE IF NOT EXISTS conflict (
     remote_version_id TEXT,
     copy_path         TEXT,
     detected_at       INTEGER NOT NULL,
-    resolved_at       INTEGER
+    resolved_at       INTEGER,
+    remote_vector     TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_conflict_open ON conflict (resolved_at, detected_at);
@@ -87,7 +100,6 @@ CREATE INDEX IF NOT EXISTS idx_conflict_open ON conflict (resolved_at, detected_
 CREATE TABLE IF NOT EXISTS trigger (
     id           TEXT PRIMARY KEY,
     group_id     TEXT NOT NULL,
-    root_id      TEXT NOT NULL,
     type         TEXT NOT NULL,
     config_json  TEXT NOT NULL,
     enabled      INTEGER NOT NULL,
@@ -99,7 +111,6 @@ CREATE INDEX IF NOT EXISTS idx_trigger_due ON trigger (enabled, next_fire_at);
 CREATE TABLE IF NOT EXISTS sync_run (
     id             TEXT PRIMARY KEY,
     group_id       TEXT NOT NULL,
-    root_id        TEXT NOT NULL,
     trigger_id     TEXT,
     source_node_id TEXT NOT NULL,
     state          TEXT NOT NULL,
@@ -109,4 +120,4 @@ CREATE TABLE IF NOT EXISTS sync_run (
     error_code     TEXT
 );
 
-CREATE INDEX IF NOT EXISTS idx_run_root ON sync_run (root_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_run_group ON sync_run (group_id, started_at DESC);

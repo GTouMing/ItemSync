@@ -24,9 +24,8 @@ class MetadataMigrationsTest {
 
     @Test
     void exposesPendingMigrations() {
-        assertEquals(4, MetadataMigrations.latestVersion());
-        assertEquals(4, MetadataMigrations.after(0).size());
-        assertEquals(1, MetadataMigrations.after(3).size());
+        assertEquals(1, MetadataMigrations.latestVersion());
+        assertEquals(1, MetadataMigrations.after(0).size());
         assertEquals(0, MetadataMigrations.after(MetadataMigrations.latestVersion()).size());
         for (MetadataMigrations.Migration migration : MetadataMigrations.all()) {
             assertFalse(migration.statements().isEmpty());
