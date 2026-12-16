@@ -1,0 +1,86 @@
+# ItemSync 重构为 Dart/Flutter + 标准 Vue 模板路线图
+
+> 目标：先精简并收敛现有 Java/Web 逻辑，再完全使用 Dart/Flutter 重写核心与主交互端（覆盖 Windows + Android），最后将 `web/` 升级为标准 Vue 3 + Vite 模板用于课程设计演示。
+
+## 总体原则
+
+- 在独立分支（`refactor/dart-rewrite-prep`）上渐进推进，保留完整提交历史作为协议、同步算法与边界行为对照。
+- 保留**文件级版本历史与 CAS 恢复**、**双向同步与冲突副本**、**局域网直连（TLS + 成对信任）**、**本机密码锁界面**等核心能力。
+- Android 端仅保留极薄原生层（前台保活服务与 Wi-Fi 组播锁），其余业务逻辑与界面全部收敛到 Dart/Flutter。
+- 每完成一步精简或重写，都运行对应自动化测试验证，不带着未验证的改动进入下一阶段。
+
+---
+
+## 阶段一：精简现有代码与逻辑收敛
+
+目标：去掉历史包袱和过度复杂的状态机，把系统行为收敛为最小、清晰、易用 Dart 复现的契约。
+
+### 1.1 外围模块与冗余资源清理（已完成）
+
+- [x] 移除 `cli/` 离线命令行模块及 [settings.gradle.kts](../settings.gradle.kts) 引用。
+- [x] 移除 Android 过渡期 `debug/DebugAdminProvider` 与旧原生界面遗留的未引用资源文件。
+- [x] 移除 Windows 进程监听触发器（`ProcessWatcher`、`ProcessDiff`、`TriggerConfig.ProcessEvent`、`PlatformCapability.PROCESS_WATCH`），触发器收敛为手动同步、定时闹钟与目录变更监听。
+- [x] 将同步组两步冻结等待删除（`RemovalState`、`requestRemoval` / `cancelRemoval`、`/groups/{id}/removal` 轮询）简化为“二次确认 + 直接 `/groups/{id}/delete`（同步中返回 409）”。
+- [x] 验证通过：`web/` 39 项单元测试与构建、Gradle 全模块单元测试通过。
+
+### 1.2 下一批逻辑简化重点（进行中，按顺序推进）
+
+- [x] **清理历史配置与迁移兼容逻辑**（已完成并验证）
+  - 移除 `DesktopConfig` / `AndroidSyncConfig` 中旧单组配置格式兼容与自动迁移代码。
+  - 移除 `DesktopRuntime` 中的旧版口令迁移路径（Swing 迁移弹窗）。
+  - 将 `MetadataMigrations`（`001`–`004` 四步历史迁移脚本）合并为单一干净的 `001_init.sql` Schema。
+- [ ] **收敛增量清单变更日志（`sinceSequence` / `ManifestCursor`）**
+  - 移除 `ManifestCursor`、变更序列号游标与增量清单拉取分支（涉及 `core-store`、`core-sync`、`core-transport`），统一为全量清单对比。
+- [ ] **固化统一管理接口契约文档**
+  - 将精简后的桌面端 `ManagementHttp` 与 Android 端 `ManagementSession` 路由、请求体、状态码与 JSON 结构整理为统一契约文档，作为阶段二 Dart 本地 HTTP 服务与阶段三标准 Vue 演示端的唯一接口基准。
+
+**阶段一验收标准**：现有 Java 单元测试与 `web/` 前端测试全部通过；管理接口契约清晰无历史兼容分支。
+
+---
+
+## 阶段二：完全使用 Dart/Flutter 重写
+
+目标：用纯 Dart 实现同步核心与网络传输，用 Flutter 实现 Windows + Android 主交互客户端，并内置本地回环 HTTP 管理服务供 Vue 演示端联调。
+
+### 2.1 目标目录结构
+
+```text
+packages/
+  itemsync_core/          # 纯 Dart 核心包（领域模型、SQLite 存储、扫描/规划/应用、CAS 版本、TLS 帧协议、发现、本地 HTTP 管理服务）
+app/                      # Flutter 主客户端（Windows + Android 响应式 UI + 托盘/自启 + Android 极薄原生前台服务/组播锁）
+web/                      # 标准 Vue 3 + Vite 课程设计演示端（阶段三升级）
+```
+
+### 2.2 分步实施顺序
+
+1. **纯 Dart 核心引擎（`packages/itemsync_core`）**
+   - 领域模型、身份标识、规范化路径与 `.isignore` 规则。
+   - SQLite 元数据存储（`sqlite3`）与文件系统 CAS Blob 存储、版本历史与恢复。
+   - 本地扫描、双向同步规划、冲突副本生成与安全落地。
+   - 触发器调度（手动、定时闹钟、目录变更防抖）。
+   - 补齐与原 Java 版等价的 `dart test` 核心契约与同步测试。
+2. **纯 Dart 网络、发现与安全层**
+   - 自签名证书生成、SHA-256 指纹固定（`SecureSocket` + `onBadCertificate`）与成对信任校验。
+   - 帧编解码协议与分块文件传输。
+   - 局域网 UDP 组播 / mDNS 发现与在线状态跟踪。
+   - 本机密码哈希、会话令牌管理与 `dart:io` 本地回环 HTTP 管理服务（与阶段一固化的管理接口契约一致）。
+3. **Flutter 主交互端（`app/`）**
+   - 桌面宽屏双栏 + 移动单栏响应式界面：解锁/设置密码、同步组管理、设备在线与双向信任、立即同步、冲突处理、版本历史恢复、同步规则、本机设置。
+   - Windows 集成：系统托盘（打开窗口/全部同步/退出）、开机自启、锁屏撤销管理会话、关闭窗口后台常驻。
+   - Android 集成：极薄原生 Kotlin/Java 层提供 `SyncForegroundService` 前台保活、`WifiManager.MulticastLock` 组播锁、存储权限与系统锁屏广播。
+
+**阶段二验收标准**：`dart test` 全量通过；Windows 与 Android 双端可在局域网内互相发现、建立双向信任并完成双向文件同步、冲突处理与版本恢复。
+
+---
+
+## 阶段三：升级标准 Vue 模板（课程设计演示）
+
+目标：将 `web/` 从定制 `esbuild` 单模板重构为标准 **Vue 3 + Vite + `.vue` 单文件组件** 工程，用于课程设计答辩演示。
+
+1. **工程标准化**：使用 Vite + `@vitejs/plugin-vue` 搭建标准目录（`src/components/`、`src/views/`、`src/composables/`、`src/api/`），拆分原 `src/page.html`。
+2. **双模式演示支持**：
+   - **离线演示模式**：基于内存样例数据，无需后端即可演示全部交互状态与异常提示。
+   - **实机联调模式**：直连阶段二 Dart 核心暴露的本地回环 HTTP 管理接口，展示真实局域网同步与前后端分离架构。
+3. **测试与文档**：保留/迁移单元测试，补齐课设答辩运行说明。
+
+**阶段三验收标准**：`npm test` 与 `npm run build` 通过；离线演示模式与连接 Dart 后端的实机模式均可正常演示全部核心流程。
