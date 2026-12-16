@@ -83,14 +83,16 @@ web/                      # 标准 Vue 3 + Vite 课程设计演示端（阶段�
 
 ---
 
-## 阶段三：升级标准 Vue 模板（课程设计演示）
+## 阶段三：升级标准 Vue 模板（课程设计演示，已完成）
 
 目标：将 `web/` 从定制 `esbuild` 单模板重构为标准 **Vue 3 + Vite + `.vue` 单文件组件** 工程，用于课程设计答辩演示。
 
-1. **工程标准化**：使用 Vite + `@vitejs/plugin-vue` 搭建标准目录（`src/components/`、`src/views/`、`src/composables/`、`src/api/`），拆分原 `src/page.html`。
-2. **双模式演示支持**：
-   - **离线演示模式**：基于内存样例数据，无需后端即可演示全部交互状态与异常提示。
-   - **实机联调模式**：直连阶段二 Dart 核心暴露的本地回环 HTTP 管理接口，展示真实局域网同步与前后端分离架构。
-3. **测试与文档**：保留/迁移单元测试，补齐课设答辩运行说明。
+1. **工程标准化（已完成）**：
+   - [x] 移除定制 `esbuild` 脚本与 `src/page.html`，升级为标准 Vite + `@vitejs/plugin-vue` 工程（`src/App.vue`、`src/components/`、`src/composables/`、`src/api/`、`src/styles/`）。
+2. **双模式演示支持（已完成）**：
+   - [x] **离线演示模式**：基于浏览器内存模拟全部管理接口（默认演示密码 `itemsync`），无需后端即可演示密码解锁、同步组管理、设备信任、手动同步、冲突处理、CAS 版本历史恢复与同步规则。
+   - [x] **实机联调模式**：自动探测并直连 Dart `ManagementHttpServer`（`http://127.0.0.1:<port>`），支持由 Flutter 桌面端直接托管 `web/dist/`。
+3. **测试与文档（已完成）**：
+   - [x] 保留全部既有领域状态测试并新增 `demo-client.test.js`，共 41 项单元测试全部通过；已更新 [web/README.md](../web/README.md) 补齐答辩运行说明。
 
 **阶段三验收标准**：`npm test` 与 `npm run build` 通过；离线演示模式与连接 Dart 后端的实机模式均可正常演示全部核心流程。

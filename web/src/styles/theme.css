@@ -1,0 +1,181 @@
+:root {
+  color-scheme: light;
+  --paper: #f1ede4;
+  --paper-deep: #e8e1d4;
+  --surface: #fbf9f4;
+  --surface-raised: #fffdf8;
+  --ink: #171b1e;
+  --ink-soft: #343a3d;
+  --muted: #686c6c;
+  --line: #d8d0c2;
+  --line-strong: #aea497;
+  --copper: #a94e0c;
+  --copper-dark: #8b3d08;
+  --copper-wash: #f1e1cf;
+  --success: #2f6a52;
+  --success-wash: #e5eee8;
+  --warning: #855a18;
+  --warning-wash: #f5ead4;
+  --danger: #9d352c;
+  --danger-wash: #f3e3df;
+  --sans: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --serif: "Iowan Old Style", "Palatino Linotype", "Noto Serif SC", "Songti SC", serif;
+  --mono: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font: 15px/1.55 var(--sans);
+  color: var(--ink);
+  background: var(--paper);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+h1, h2, h3, p {
+  margin: 0;
+}
+
+h1, h2, h3 {
+  font-family: var(--serif);
+  font-weight: 600;
+}
+
+code, .mono {
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+
+button, input, select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  min-height: 36px;
+  padding: 6px 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--surface-raised);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--paper);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: var(--copper);
+  border-color: var(--copper);
+  color: #fffaf2;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--copper-dark);
+  border-color: var(--copper-dark);
+}
+
+button.danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+button.danger:hover:not(:disabled) {
+  background: var(--danger-wash);
+}
+
+input[type="text"],
+input[type="password"],
+input[type="time"] {
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--surface-raised);
+}
+
+input:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 16px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--paper-deep);
+  color: var(--ink-soft);
+}
+
+.badge.ok {
+  background: var(--success-wash);
+  color: var(--success);
+}
+
+.badge.warn {
+  background: var(--warning-wash);
+  color: var(--warning);
+}
+
+.badge.danger {
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+
+.alert {
+  padding: 10px 14px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.alert.error {
+  background: var(--danger-wash);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.alert.info {
+  background: var(--success-wash);
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 13px;
+}
