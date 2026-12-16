@@ -8,7 +8,6 @@ import java.util.function.Function;
 public abstract class SqlMetadataStore implements MetadataStore {
 
     private final SqlSession session;
-    private final PeerRepository peers;
     private final SyncGroupRepository groups;
     private final GroupDeviceRepository devices;
     private final ItemRepository items;
@@ -20,7 +19,6 @@ public abstract class SqlMetadataStore implements MetadataStore {
 
     protected SqlMetadataStore(SqlSession session) {
         this.session = Objects.requireNonNull(session, "session");
-        this.peers = new SqlPeerRepository(session);
         this.groups = new SqlSyncGroupRepository(session);
         this.devices = new SqlGroupDeviceRepository(session);
         this.items = new SqlItemRepository(session);
@@ -46,11 +44,6 @@ public abstract class SqlMetadataStore implements MetadataStore {
             session.rollback();
             throw e;
         }
-    }
-
-    @Override
-    public PeerRepository peers() {
-        return peers;
     }
 
     @Override

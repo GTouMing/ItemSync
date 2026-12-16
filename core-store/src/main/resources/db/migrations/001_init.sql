@@ -1,12 +1,3 @@
-CREATE TABLE IF NOT EXISTS peer (
-    node_id          TEXT PRIMARY KEY,
-    device_id        TEXT NOT NULL,
-    device_name      TEXT,
-    platform         TEXT,
-    cert_fingerprint TEXT NOT NULL,
-    last_seen_at     INTEGER
-);
-
 CREATE TABLE IF NOT EXISTS sync_group (
     id              TEXT PRIMARY KEY,
     name            TEXT,

@@ -29,7 +29,6 @@ else {
   await copyFile('index.html', join(outdir, 'index.html'));
   await copyFile('live.html', join(outdir, 'live.html'));
   await copyFile('android.html', join(outdir, 'android.html'));
-  await copyFile('src/navigation.js', join(outdir, 'navigation.js'));
 }
 await copyFile('node_modules/@lucide/vue/LICENSE', join(outdir, 'LUCIDE-LICENSE.txt'));
 await copyFile('node_modules/vue/LICENSE', join(outdir, 'VUE-LICENSE.txt'));

@@ -40,16 +40,6 @@ public class AndroidMetadataStoreContractTest {
     }
 
     @Test
-    public void storesFindsAndDeletesPeer() {
-        conformance.storesFindsAndDeletesPeer();
-    }
-
-    @Test
-    public void peerUpsertReplacesExistingRow() {
-        conformance.peerUpsertReplacesExistingRow();
-    }
-
-    @Test
     public void storesGroupAndUpdatesLogicalClock() {
         conformance.storesGroupAndUpdatesLogicalClock();
     }

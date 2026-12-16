@@ -6,7 +6,6 @@ import github.gtouming.itemsync.transport.frame.Frame;
 import github.gtouming.itemsync.transport.frame.FrameCodec;
 import github.gtouming.itemsync.transport.frame.FramePayloads;
 import github.gtouming.itemsync.transport.frame.FrameType;
-import github.gtouming.itemsync.transport.frame.Hello;
 import github.gtouming.itemsync.transport.frame.Ping;
 import github.gtouming.itemsync.transport.frame.Pong;
 import github.gtouming.itemsync.transport.tls.TlsIdentity;
@@ -44,8 +43,6 @@ class TlsTransportTest {
         CountDownLatch clientClosed = new CountDownLatch(1);
         AtomicLong pongNonce = new AtomicLong();
         AtomicInteger serverFrames = new AtomicInteger();
-        AtomicReference<Hello> serverHello = new AtomicReference<>();
-        AtomicReference<Hello> clientHelloAck = new AtomicReference<>();
         AtomicReference<IOException> serverError = new AtomicReference<>();
         AtomicReference<IOException> clientError = new AtomicReference<>();
 
@@ -53,12 +50,7 @@ class TlsTransportTest {
             @Override
             public void onFrame(FrameConnection connection, Frame frame) {
                 serverFrames.incrementAndGet();
-                if (frame.type() == FrameType.HELLO) {
-                    serverHello.set(FramePayloads.decodeHello(frame.payload()));
-                    connection.send(new Frame(FrameType.HELLO_ACK, FramePayloads.encodeHello(new Hello(
-                            NodeId.of("server"), FrameCodec.PROTOCOL_VERSION,
-                            serverIdentity.fingerprint(), GROUP))));
-                } else if (frame.type() == FrameType.PING) {
+                if (frame.type() == FrameType.PING) {
                     long nonce = FramePayloads.decodePing(frame.payload()).nonce();
                     connection.send(new Frame(FrameType.PONG, FramePayloads.encodePong(new Pong(nonce))));
                 }
@@ -82,10 +74,7 @@ class TlsTransportTest {
             FrameHandler clientHandler = new FrameHandler() {
                 @Override
                 public void onFrame(FrameConnection connection, Frame frame) {
-                    if (frame.type() == FrameType.HELLO_ACK) {
-                        clientHelloAck.set(FramePayloads.decodeHello(frame.payload()));
-                        helloAck.countDown();
-                    } else if (frame.type() == FrameType.PONG) {
+                    if (frame.type() == FrameType.PONG) {
                         pongNonce.set(FramePayloads.decodePong(frame.payload()).nonce());
                         pong.countDown();
                     }
@@ -104,17 +93,6 @@ class TlsTransportTest {
 
             try (TlsTransportClient client = TlsTransportClient.connect(
                     "127.0.0.1", server.port(), clientIdentity, serverIdentity.fingerprint(), clientHandler)) {
-                client.send(new Frame(FrameType.HELLO, FramePayloads.encodeHello(new Hello(
-                        NodeId.of("client"), FrameCodec.PROTOCOL_VERSION,
-                        clientIdentity.fingerprint(), GROUP))));
-
-                if (!helloAck.await(5, TimeUnit.SECONDS)) {
-                    throw new AssertionError("no HELLO_ACK"
-                            + ", clientError=" + clientError.get()
-                            + ", serverError=" + serverError.get()
-                            + ", clientClosed=" + (clientClosed.getCount() == 0)
-                            + ", serverClosed=" + (serverClosed.getCount() == 0));
-                }
                 client.send(new Frame(FrameType.PING, FramePayloads.encodePing(new Ping(7))));
                 if (!pong.await(5, TimeUnit.SECONDS)) {
                     throw new AssertionError("no PONG"
@@ -125,8 +103,6 @@ class TlsTransportTest {
                             + ", serverClosed=" + (serverClosed.getCount() == 0));
                 }
                 assertEquals(7L, pongNonce.get());
-                assertEquals(GROUP, serverHello.get().groupId(), "HELLO lost its group id");
-                assertEquals(GROUP, clientHelloAck.get().groupId(), "HELLO_ACK lost its group id");
             }
         }
     }

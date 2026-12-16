@@ -29,16 +29,6 @@ public abstract class MetadataStoreContract {
     }
 
     @Test
-    void storesFindsAndDeletesPeer() {
-        conformance.storesFindsAndDeletesPeer();
-    }
-
-    @Test
-    void peerUpsertReplacesExistingRow() {
-        conformance.peerUpsertReplacesExistingRow();
-    }
-
-    @Test
     void storesGroupAndUpdatesLogicalClock() {
         conformance.storesGroupAndUpdatesLogicalClock();
     }

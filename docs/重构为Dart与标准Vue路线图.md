@@ -33,6 +33,12 @@
   - 移除 `item_change` / `sync_cursor` 表、`CursorRepository`、`ManifestSnapshot`、`sinceSequence` / `sequence` 协议字段与 `planPartial` 增量规划分支，统一为全量清单对比，并在 `pendingPush > 0` 时通知对端。
 - [x] **固化统一管理接口契约文档**（已完成）
   - 已沉淀至 [管理接口契约.md](管理接口契约.md)，统一记录认证会话、同步组、设备与信任、同步/冲突/版本历史、规则与本机设置全部路由及状态码，作为阶段二 Dart 本地 HTTP 服务与阶段三标准 Vue 演示端的接口基准。
+- [x] **第二轮深度死代码与兼容层清理**（已完成并验证）
+  - 移除废弃 `peer` 表、`Peer` 领域模型与 `PeerRepository` / `SqlPeerRepository`。
+  - 移除未使用的 `HELLO` / `HELLO_ACK` 帧类型与 `Hello` 载荷，以及 `JmDnsPeerDiscovery` 旧单组 `groupId` TXT 兼容分支。
+  - 移除无生产调用方的单组旧外观 `SyncNode` 与中间接口 `PeerGroup`，统一使用 `SyncDevice` + `GroupRuntime`。
+  - 移除 `DesktopReset`、`DesktopConfig.changeGroup` 及 `DesktopService` 中十余个旧单组重载方法。
+  - 移除浏览器跨标签页票据接力（`/handoff`、`/claim`、`web/src/navigation.js`）。
 
 **阶段一验收标准**：现有 Java 单元测试与 `web/` 前端测试全部通过；管理接口契约清晰无历史兼容分支。
 

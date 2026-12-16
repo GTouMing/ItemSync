@@ -1,8 +1,6 @@
 package github.gtouming.itemsync.transport.frame;
 
 public enum FrameType {
-    HELLO(1),
-    HELLO_ACK(2),
     PING(3),
     PONG(4),
     BLOB_GET(5),

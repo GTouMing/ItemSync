@@ -92,9 +92,8 @@ class DesktopServiceTest {
             assertEquals(rootB.toAbsolutePath().normalize(),
                     service.groupRuntimes().get(groupB).root());
 
-            assertTrue(service.onlinePeers().isEmpty());
-            assertTrue(service.peerViews().isEmpty());
-            assertTrue(service.syncNow().isEmpty(), "the first group has no peer to sync with");
+            assertTrue(service.peerViews(groupA, true).isEmpty());
+            assertTrue(service.syncNow(groupA).isEmpty(), "the first group has no peer to sync with");
             assertTrue(service.syncNow(groupB).isEmpty(), "group two has no peer to sync with");
             assertTrue(service.syncAllNow().isEmpty(), "an all-group sync without peers must pass");
 
@@ -106,8 +105,8 @@ class DesktopServiceTest {
 
             service.reconcileTrustedPeers();
             service.refreshRemoteTrust();
-            assertTrue(service.openConflicts().isEmpty());
-            assertTrue(service.historyItems().isEmpty());
+            assertTrue(service.openConflicts(groupA).isEmpty());
+            assertTrue(service.historyItems(groupA).isEmpty());
             assertTrue(service.openConflicts(groupA).isEmpty());
             assertTrue(service.historyItems(groupB).isEmpty());
         }
@@ -129,7 +128,7 @@ class DesktopServiceTest {
 
         try (DesktopService service = DesktopService.open(config, PASSWORD)) {
             assertEquals(Set.of(groupA), service.groupRuntimes().keySet());
-            assertThrows(IllegalArgumentException.class, () -> service.peerViews(groupB));
+            assertThrows(IllegalArgumentException.class, () -> service.peerViews(groupB, true));
         }
         assertEquals(List.of("fp-disabled"), new TrustStore(data).fingerprints(groupB),
                 "a disabled group keeps its trust for a later re-enable");
@@ -209,7 +208,7 @@ class DesktopServiceTest {
                 Duration.ofSeconds(30));
 
         try (DesktopService service = DesktopService.open(config, PASSWORD)) {
-            assertTrue(service.onlinePeers().isEmpty());
+            assertTrue(service.peerViews(groupA, true).isEmpty());
         }
 
         TrustStore reloaded = new TrustStore(data);
@@ -297,12 +296,7 @@ class DesktopServiceTest {
         try (DesktopService service = DesktopService.open(config, PASSWORD)) {
             assertTrue(service.groups().isEmpty());
             assertTrue(service.groupRuntimes().isEmpty());
-            assertTrue(service.syncNow().isEmpty());
             assertTrue(service.syncAllNow().isEmpty());
-            assertTrue(service.onlinePeers().isEmpty());
-            assertTrue(service.peerViews().isEmpty());
-            assertTrue(service.openConflicts().isEmpty());
-            assertTrue(service.historyItems().isEmpty());
 
             DesktopService.Status status = service.status();
             assertNull(status.groupId());

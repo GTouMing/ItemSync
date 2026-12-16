@@ -121,20 +121,6 @@ public record DesktopConfig(Path dataDir, List<DesktopGroup> groups,
                 Duration.ofSeconds(debounceSeconds));
     }
 
-    /**
-     * Replaces the group id of the first group, keeping its root, the transport settings and
-     * every other group. Trust is not touched here; callers clear the trust store.
-     */
-    public static DesktopConfig changeGroup(Path dataDir, GroupId group) throws IOException {
-        Objects.requireNonNull(group, "group");
-        DesktopConfig current = load(dataDir);
-        DesktopGroup first = current.firstGroup();
-        String name = first.name().equals(first.id().value()) ? group.value() : first.name();
-        List<DesktopGroup> updated = new ArrayList<>(current.groups());
-        updated.set(0, new DesktopGroup(group, name, first.root()));
-        return current.withGroups(updated);
-    }
-
     public static DesktopConfig create(Path dataDir, Path root, GroupId group,
                                        int port, String launchCommand, Duration debounce)
             throws IOException {

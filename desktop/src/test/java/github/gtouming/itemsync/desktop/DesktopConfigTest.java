@@ -77,23 +77,6 @@ class DesktopConfigTest {
     }
 
     @Test
-    void changingGroupPreservesRootPortAndLaunchCommand() throws Exception {
-        Path root = temp.resolve("root");
-        DesktopConfig created = DesktopConfig.create(temp, root, GroupId.parse("group001"),
-                47900, "C:\\Apps\\ItemSync.exe", Duration.ofSeconds(10));
-
-        DesktopConfig changed = DesktopConfig.changeGroup(temp, GroupId.parse("group002"));
-
-        assertEquals("group002", changed.group().value());
-        assertEquals(created.root(), changed.root());
-        assertEquals(47900, changed.port());
-        assertEquals("C:\\Apps\\ItemSync.exe", changed.launchCommand());
-        assertEquals(10, changed.debounce().toSeconds());
-        assertEquals(1, changed.groups().size());
-        assertEquals("group002", DesktopConfig.load(temp).group().value());
-    }
-
-    @Test
     void createDoesNotWriteLegacyKeys() throws Exception {
         DesktopConfig.create(temp, temp.resolve("root"), GroupId.random(),
                 47900, "", Duration.ofSeconds(10));

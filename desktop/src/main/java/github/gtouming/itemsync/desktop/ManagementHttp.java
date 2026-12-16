@@ -50,9 +50,6 @@ final class ManagementHttp implements AutoCloseable {
     private final Gson json = new Gson();
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Long> sessions = new HashMap<>();
-    private record Ticket(long sessionStart, long issued) {}
-    private final Map<String, Ticket> tickets = new HashMap<>(); // guarded by sessions
-    private static final long TICKET_LIMIT = TimeUnit.SECONDS.toNanos(10);
     private final URI origin;
     private final Supplier<CompletableFuture<Path>> chooseRoot;
     private final Map<String, CompletableFuture<Path>> roots = new HashMap<>(); // guarded by sessions
@@ -93,7 +90,7 @@ final class ManagementHttp implements AutoCloseable {
             String path = ex.getRequestURI().getRawPath();
             if (!origin.getAuthority().equals(ex.getRequestHeaders().getFirst("Host"))
                     || ex.getRequestURI().getRawQuery() != null) { status(ex, 403); return; }
-            if (path.equals("/") || path.equals("/live.js") || path.equals("/live.css") || path.equals("/navigation.js")) {
+            if (path.equals("/") || path.equals("/live.js") || path.equals("/live.css")) {
                 if (!"GET".equals(ex.getRequestMethod())) { status(ex, 405); return; }
                 String file = path.equals("/") ? "/live.html" : path;
                 try (var in = getClass().getResourceAsStream("/management" + file)) {
@@ -120,9 +117,6 @@ final class ManagementHttp implements AutoCloseable {
                 return;
             }
             String token = ex.getRequestHeaders().getFirst("X-ItemSync-Session");
-            if (path.equals("/claim") || path.equals("/handoff")) {
-                transfer(ex, token, path.equals("/claim")); return;
-            }
             if (!valid(token)) { status(ex, 401); return; }
             Object result;
             if (path.equals("/root/pick") || path.equals("/root/result") || path.equals("/groups/create") || path.startsWith("/groups/join/")) {
@@ -791,28 +785,6 @@ final class ManagementHttp implements AutoCloseable {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
-    private void transfer(HttpExchange ex, String presented, boolean claim) throws IOException {
-        String issued = null;
-        int failure = 401;
-        synchronized (sessions) {
-            long now = System.nanoTime();
-            tickets.values().removeIf(t -> now - t.issued >= TICKET_LIMIT || now - t.sessionStart >= SESSION_LIMIT);
-            sessions.values().removeIf(start -> now - start >= SESSION_LIMIT);
-            if (claim) {
-                var ticket = tickets.remove(presented);
-                if (ticket != null) {
-                    if (sessions.size() >= 64) failure = 429;
-                    else { issued = secret(); sessions.put(issued, ticket.sessionStart); }
-                }
-            } else if (sessions.containsKey(presented)) {
-                if (tickets.size() >= 64) failure = 429;
-                else { issued = secret(); tickets.put(issued, new Ticket(sessions.get(presented), now)); }
-            }
-        }
-        if (issued == null) status(ex, failure);
-        else send(ex, "text/plain", issued.getBytes(StandardCharsets.US_ASCII));
-    }
-
     private static void status(HttpExchange ex, int code) throws IOException { ex.sendResponseHeaders(code, -1); }
     private static void send(HttpExchange ex, String mime, byte[] data) throws IOException {
         ex.getResponseHeaders().set("Content-Type", mime + "; charset=utf-8");
@@ -825,6 +797,6 @@ final class ManagementHttp implements AutoCloseable {
             if (!active) revokeAll();
         }
     }
-    void revokeAll() { synchronized (sessions) { lockGeneration++; sessions.clear(); tickets.clear(); roots.clear(); } }
+    void revokeAll() { synchronized (sessions) { lockGeneration++; sessions.clear(); roots.clear(); } }
     @Override public void close() { server.stop(0); revokeAll(); }
 }
