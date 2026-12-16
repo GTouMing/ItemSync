@@ -45,24 +45,6 @@ CREATE TABLE IF NOT EXISTS item_vector (
     PRIMARY KEY (group_id, logical_path, node_id)
 );
 
-CREATE TABLE IF NOT EXISTS item_change (
-    seq          INTEGER PRIMARY KEY AUTOINCREMENT,
-    group_id     TEXT NOT NULL,
-    logical_path TEXT NOT NULL,
-    UNIQUE (group_id, logical_path)
-);
-
-CREATE INDEX IF NOT EXISTS idx_item_change_group_seq
-    ON item_change (group_id, seq);
-
-CREATE TABLE IF NOT EXISTS sync_cursor (
-    group_id      TEXT NOT NULL,
-    node_id       TEXT NOT NULL,
-    pull_sequence INTEGER NOT NULL DEFAULT 0,
-    push_sequence INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (group_id, node_id)
-);
-
 CREATE TABLE IF NOT EXISTS version (
     id             TEXT PRIMARY KEY,
     item_id        TEXT NOT NULL,

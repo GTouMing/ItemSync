@@ -69,21 +69,6 @@ public abstract class MetadataStoreContract {
     }
 
     @Test
-    void advancesItemChangeSequenceAndReturnsOnlyChangedItems() {
-        conformance.advancesItemChangeSequenceAndReturnsOnlyChangedItems();
-    }
-
-    @Test
-    void keepsChangeSequencesIsolatedPerGroup() {
-        conformance.keepsChangeSequencesIsolatedPerGroup();
-    }
-
-    @Test
-    void storesAndUpdatesManifestCursors() {
-        conformance.storesAndUpdatesManifestCursors();
-    }
-
-    @Test
     void deletesItem() {
         conformance.deletesItem();
     }

@@ -47,8 +47,6 @@ public interface MetadataStore extends AutoCloseable {
 
     SyncRunRepository runs();
 
-    CursorRepository cursors();
-
     @Override
     void close();
 
@@ -96,9 +94,6 @@ public interface MetadataStore extends AutoCloseable {
         record ItemPage(List<Item> items, String nextCursor) {
         }
 
-        record ChangedItem(Item item, long sequence) {
-        }
-
         void upsert(Item item);
 
         Optional<Item> find(GroupId groupId, LogicalPath path);
@@ -106,10 +101,6 @@ public interface MetadataStore extends AutoCloseable {
         Optional<Item> findById(ItemId id);
 
         ItemPage page(GroupId groupId, String cursor, int limit);
-
-        List<ChangedItem> changedSince(GroupId groupId, long sinceExclusive, long untilInclusive);
-
-        long currentSequence(GroupId groupId);
 
         void delete(ItemId id);
 
@@ -181,19 +172,6 @@ public interface MetadataStore extends AutoCloseable {
         void update(SyncRun run);
 
         List<SyncRun> recent(GroupId groupId, int limit);
-
-        void deleteByGroup(GroupId groupId);
-    }
-
-    interface CursorRepository {
-
-        long pullSequence(GroupId groupId, NodeId peerNodeId);
-
-        void updatePull(GroupId groupId, NodeId peerNodeId, long sequence);
-
-        long pushSequence(GroupId groupId, NodeId peerNodeId);
-
-        void updatePush(GroupId groupId, NodeId peerNodeId, long sequence);
 
         void deleteByGroup(GroupId groupId);
     }

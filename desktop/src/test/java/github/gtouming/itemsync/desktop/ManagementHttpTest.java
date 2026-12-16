@@ -241,9 +241,9 @@ class ManagementHttpTest {
             runningArchive.allowClient(peer.fingerprint());
             try (var connection = TlsRemotePeer.connect("127.0.0.1", port, peer,
                     service.status(archive).fingerprint(), archive, NodeId.of("archive-peer"), temp.resolve("downloads"))) {
-                connection.manifest(archive, 0L);
+                connection.manifest(archive);
                 assertEquals("work0002", post(http, "/groups/join/work0002", "Work", first).body());
-                connection.manifest(archive, 0L);
+                connection.manifest(archive);
             }
             var saved = DesktopConfig.load(config.dataDir()).groups();
             assertEquals(List.of("Archive", "Work"), saved.stream().map(DesktopGroup::name).toList());

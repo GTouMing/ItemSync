@@ -4,7 +4,6 @@ import github.gtouming.itemsync.domain.compat.Compat;
 
 import github.gtouming.itemsync.domain.identity.DeviceId;
 import github.gtouming.itemsync.domain.identity.GroupId;
-import github.gtouming.itemsync.domain.identity.LogicalPath;
 import github.gtouming.itemsync.domain.identity.NodeId;
 import github.gtouming.itemsync.domain.identity.SyncRunId;
 import github.gtouming.itemsync.domain.model.ManifestEntry;
@@ -17,7 +16,6 @@ import github.gtouming.itemsync.sync.apply.PhysicalPathResolver;
 import github.gtouming.itemsync.sync.engine.SyncEngine;
 import github.gtouming.itemsync.sync.engine.SyncRunResult;
 import github.gtouming.itemsync.sync.engine.transport.BlobSources;
-import github.gtouming.itemsync.sync.engine.transport.ManifestSnapshot;
 import github.gtouming.itemsync.sync.engine.transport.RemoteSyncServer;
 import github.gtouming.itemsync.sync.engine.transport.TlsRemotePeer;
 import github.gtouming.itemsync.sync.plan.SyncPlanner;
@@ -38,7 +36,6 @@ import github.gtouming.itemsync.transport.tls.TlsIdentity;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -106,9 +103,8 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     private final ReentrantReadWriteLock manifestLock = new ReentrantReadWriteLock();
     private final Map<NodeId, PeerLink> peers = new ConcurrentHashMap<>();
     private final Map<String, PeerLink> peersByFingerprint = new ConcurrentHashMap<>();
-    private final Map<LogicalPath, VersionedEntry> manifestEntries = new ConcurrentHashMap<>();
+    private List<ManifestEntry> manifestEntries = Compat.list();
 
-    private volatile long manifestSequence;
     private volatile LogicalClock clock = LogicalClock.ZERO;
     private volatile IOException lastError;
 
@@ -138,9 +134,9 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
         this.reconciler = new LocalReconciler(root, store, blobs, groupId, nodeId, paths, Instant::now);
         LocalApplier applier = new LocalApplier(root, store, blobs, paths, groupId, nodeId,
                 deviceId, Instant::now);
-        this.engine = new SyncEngine(reconciler, applier, new SyncPlanner(), store.cursors());
+        this.engine = new SyncEngine(reconciler, applier, new SyncPlanner());
         this.remoteSyncServer = new RemoteSyncServer(groupId,
-                (requestedGroup, sinceSequence) -> manifestSnapshot(sinceSequence),
+                requestedGroup -> manifestSnapshot(),
                 BlobSources.of(blobs));
         this.presence = new PresenceTracker(groupId, nodeId, Instant::now);
         reconciler.reconcile();
@@ -229,9 +225,8 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     public void notifyPeers() throws IOException {
         runSerialized(() -> {
             reconcileLocal();
-            long localSequence = store.items().currentSequence(groupId);
             for (PeerLink link : Compat.copyList(peers.values())) {
-                notifyIfNeeded(link, localSequence);
+                sendNotify(link);
             }
             return Compat.list();
         });
@@ -240,14 +235,15 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     public List<SyncRunResult> syncNow() throws IOException {
         return runSerialized(() -> {
             reconcileLocal();
-            long localSequence = store.items().currentSequence(groupId);
             Map<PeerLink, SyncRunResult> results = new LinkedHashMap<>();
             for (PeerLink link : Compat.copyList(peers.values())) {
                 results.put(link, engine.pullOnce(link.remote));
             }
             reconcileLocal();
-            for (PeerLink link : results.keySet()) {
-                notifyIfNeeded(link, localSequence);
+            for (Map.Entry<PeerLink, SyncRunResult> entry : results.entrySet()) {
+                if (entry.getValue().pendingPush() > 0) {
+                    sendNotify(entry.getKey());
+                }
             }
             return Compat.copyList(results.values());
         });
@@ -310,18 +306,10 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
         }
     }
 
-    public ManifestSnapshot manifestSnapshot(long sinceSequence) {
+    public List<ManifestEntry> manifestSnapshot() {
         manifestLock.readLock().lock();
         try {
-            long sequence = manifestSequence;
-            long since = sinceSequence > sequence ? 0 : sinceSequence;
-            List<ManifestEntry> entries = new ArrayList<>();
-            for (VersionedEntry value : manifestEntries.values()) {
-                if (value.sequence() > since && value.sequence() <= sequence) {
-                    entries.add(value.entry());
-                }
-            }
-            return new ManifestSnapshot(Compat.copyList(entries), sequence);
+            return manifestEntries;
         } finally {
             manifestLock.readLock().unlock();
         }
@@ -365,10 +353,11 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
         try {
             runSerialized(() -> {
                 reconcileLocal();
-                long localSequence = store.items().currentSequence(groupId);
-                engine.pullOnce(link.remote);
+                SyncRunResult result = engine.pullOnce(link.remote);
                 reconcileLocal();
-                notifyIfNeeded(link, localSequence);
+                if (result.pendingPush() > 0) {
+                    sendNotify(link);
+                }
                 return Compat.list();
             });
         } catch (IOException e) {
@@ -384,36 +373,9 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     private void refreshManifestCache() {
         manifestLock.writeLock().lock();
         try {
-            long current = store.items().currentSequence(groupId);
-            long since = manifestSequence;
-            if (current < since) {
-                manifestEntries.clear();
-                since = 0;
-            }
-            if (current > since) {
-                for (MetadataStore.ItemRepository.ChangedItem changed
-                        : store.items().changedSince(groupId, since, current)) {
-                    ManifestEntry entry = reconciler.toEntry(changed.item());
-                    if (entry == null) {
-                        manifestEntries.remove(changed.item().logicalPath());
-                    } else {
-                        manifestEntries.put(entry.path(),
-                                new VersionedEntry(entry, changed.sequence()));
-                    }
-                }
-            }
-            manifestSequence = current;
+            manifestEntries = reconciler.manifest();
         } finally {
             manifestLock.writeLock().unlock();
-        }
-    }
-
-    private void notifyIfNeeded(PeerLink link, long localSequence) {
-        if (localSequence <= store.cursors().pushSequence(groupId, link.nodeId)) {
-            return;
-        }
-        if (sendNotify(link)) {
-            store.cursors().updatePush(groupId, link.nodeId, localSequence);
         }
     }
 
@@ -441,9 +403,6 @@ public final class GroupRuntime implements AutoCloseable, PeerGroup {
     private synchronized LogicalClock nextClock() {
         clock = clock.tick();
         return clock;
-    }
-
-    private record VersionedEntry(ManifestEntry entry, long sequence) {
     }
 
     private record PeerLink(NodeId nodeId, TlsRemotePeer remote, String fingerprint) {

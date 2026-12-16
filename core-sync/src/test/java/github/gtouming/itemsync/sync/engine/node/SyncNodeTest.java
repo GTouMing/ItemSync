@@ -103,22 +103,16 @@ class SyncNodeTest {
     }
 
     @Test
-    void secondSyncAdvancesThePullCursorByTheChangedItemsOnly() throws Exception {
+    void subsequentFileUpdateConvergesAcrossNodes() throws Exception {
         Files.writeString(rootA.resolve("one.txt"), "1", StandardCharsets.UTF_8);
         Files.writeString(rootA.resolve("two.txt"), "2", StandardCharsets.UTF_8);
         a.syncNow();
         await(() -> hasContent(rootB, "two.txt", "2"), "B receives initial files");
-        await(() -> storeB.cursors().pullSequence(GROUP, NODE_A) > 0,
-                "B initializes the pull cursor");
-
-        long before = storeB.cursors().pullSequence(GROUP, NODE_A);
 
         Files.writeString(rootA.resolve("one.txt"), "1-updated", StandardCharsets.UTF_8);
         a.syncNow();
 
         await(() -> hasContent(rootB, "one.txt", "1-updated"), "B receives the update");
-        await(() -> storeB.cursors().pullSequence(GROUP, NODE_A) == before + 1,
-                "B advances the pull cursor by one");
     }
 
     @Test

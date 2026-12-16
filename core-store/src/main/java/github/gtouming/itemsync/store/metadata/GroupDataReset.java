@@ -55,7 +55,6 @@ public final class GroupDataReset {
         metadata.versions().deleteByGroup(groupId);
         metadata.tombstones().deleteByGroup(groupId);
         metadata.conflicts().deleteByGroup(groupId);
-        metadata.cursors().deleteByGroup(groupId);
         metadata.runs().deleteByGroup(groupId);
         metadata.items().deleteByGroup(groupId);
     }

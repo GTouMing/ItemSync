@@ -188,7 +188,6 @@ public final class FramePayloads {
         JsonObject json = new JsonObject();
         json.addProperty("groupId", request.groupId().value());
         json.add("since", vectorToJson(request.since()));
-        json.addProperty("sinceSequence", request.sinceSequence());
         if (request.ignoreHash() != null) {
             json.addProperty("ignoreHash", request.ignoreHash());
         }
@@ -200,7 +199,6 @@ public final class FramePayloads {
         return new ManifestRequest(
                 GroupId.parse(string(json, "groupId")),
                 vectorFromJson(object(json, "since")),
-                optionalNumber(json, "sinceSequence"),
                 optionalString(json, "ignoreHash"));
     }
 
@@ -233,13 +231,12 @@ public final class FramePayloads {
     public static byte[] encodeManifestEnd(ManifestEnd end) {
         JsonObject json = new JsonObject();
         json.addProperty("totalEntries", end.totalEntries());
-        json.addProperty("sequence", end.sequence());
         return toBytes(json);
     }
 
     public static ManifestEnd decodeManifestEnd(byte[] payload) {
         JsonObject json = parseObject(payload);
-        return new ManifestEnd(integer(json, "totalEntries"), optionalNumber(json, "sequence"));
+        return new ManifestEnd(integer(json, "totalEntries"));
     }
 
     private static byte[] toBytes(JsonObject json) {

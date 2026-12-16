@@ -29,8 +29,8 @@
   - 移除 `DesktopConfig` / `AndroidSyncConfig` 中旧单组配置格式兼容与自动迁移代码。
   - 移除 `DesktopRuntime` 中的旧版口令迁移路径（Swing 迁移弹窗）。
   - 将 `MetadataMigrations`（`001`–`004` 四步历史迁移脚本）合并为单一干净的 `001_init.sql` Schema。
-- [ ] **收敛增量清单变更日志（`sinceSequence` / `ManifestCursor`）**
-  - 移除 `ManifestCursor`、变更序列号游标与增量清单拉取分支（涉及 `core-store`、`core-sync`、`core-transport`），统一为全量清单对比。
+- [x] **收敛增量清单变更日志（`sinceSequence` / `ManifestCursor`）**（已完成并验证）
+  - 移除 `item_change` / `sync_cursor` 表、`CursorRepository`、`ManifestSnapshot`、`sinceSequence` / `sequence` 协议字段与 `planPartial` 增量规划分支，统一为全量清单对比，并在 `pendingPush > 0` 时通知对端。
 - [ ] **固化统一管理接口契约文档**
   - 将精简后的桌面端 `ManagementHttp` 与 Android 端 `ManagementSession` 路由、请求体、状态码与 JSON 结构整理为统一契约文档，作为阶段二 Dart 本地 HTTP 服务与阶段三标准 Vue 演示端的唯一接口基准。
 

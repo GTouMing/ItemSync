@@ -2,11 +2,8 @@ package github.gtouming.itemsync.sync.engine;
 
 import github.gtouming.itemsync.domain.identity.GroupId;
 import github.gtouming.itemsync.domain.identity.LogicalPath;
-import github.gtouming.itemsync.domain.identity.NodeId;
 import github.gtouming.itemsync.domain.model.ManifestEntry;
-import github.gtouming.itemsync.store.metadata.MetadataStore;
 import github.gtouming.itemsync.sync.apply.LocalApplier;
-import github.gtouming.itemsync.sync.engine.transport.ManifestSnapshot;
 import github.gtouming.itemsync.sync.plan.SyncAction;
 import github.gtouming.itemsync.sync.plan.SyncPlanner;
 import github.gtouming.itemsync.sync.state.LocalReconciler;
@@ -22,18 +19,11 @@ public final class SyncEngine {
     private final LocalReconciler reconciler;
     private final LocalApplier applier;
     private final SyncPlanner planner;
-    private final MetadataStore.CursorRepository cursors;
 
     public SyncEngine(LocalReconciler reconciler, LocalApplier applier, SyncPlanner planner) {
-        this(reconciler, applier, planner, NoopCursorRepository.INSTANCE);
-    }
-
-    public SyncEngine(LocalReconciler reconciler, LocalApplier applier, SyncPlanner planner,
-                      MetadataStore.CursorRepository cursors) {
         this.reconciler = Objects.requireNonNull(reconciler, "reconciler");
         this.applier = Objects.requireNonNull(applier, "applier");
         this.planner = Objects.requireNonNull(planner, "planner");
-        this.cursors = Objects.requireNonNull(cursors, "cursors");
     }
 
     public SyncRunResult pullOnce(RemotePeer remote) throws IOException {
@@ -45,17 +35,8 @@ public final class SyncEngine {
         }
 
         GroupId groupId = reconciler.groupId();
-        long since = cursors.pullSequence(groupId, remote.nodeId());
-        ManifestSnapshot snapshot = remote.manifest(groupId, since);
-        boolean partial = since > 0 && snapshot.sequence() >= since;
-        if (since > 0 && snapshot.sequence() < since) {
-            snapshot = remote.manifest(groupId, 0);
-            partial = false;
-        }
-
-        List<SyncAction> actions = partial
-                ? planner.planPartial(local, snapshot.entries())
-                : planner.plan(local, snapshot.entries());
+        List<ManifestEntry> remoteEntries = remote.manifest(groupId);
+        List<SyncAction> actions = planner.plan(local, remoteEntries);
 
         int pulled = 0;
         int deleted = 0;
@@ -77,34 +58,6 @@ public final class SyncEngine {
             }
         }
 
-        cursors.updatePull(groupId, remote.nodeId(), snapshot.sequence());
         return new SyncRunResult(pulled, deleted, conflicts, pendingPush);
-    }
-
-    private static final class NoopCursorRepository implements MetadataStore.CursorRepository {
-
-        private static final NoopCursorRepository INSTANCE = new NoopCursorRepository();
-
-        @Override
-        public long pullSequence(GroupId groupId, NodeId peerNodeId) {
-            return 0L;
-        }
-
-        @Override
-        public void updatePull(GroupId groupId, NodeId peerNodeId, long sequence) {
-        }
-
-        @Override
-        public long pushSequence(GroupId groupId, NodeId peerNodeId) {
-            return 0L;
-        }
-
-        @Override
-        public void updatePush(GroupId groupId, NodeId peerNodeId, long sequence) {
-        }
-
-        @Override
-        public void deleteByGroup(GroupId groupId) {
-        }
     }
 }

@@ -14,7 +14,6 @@ import github.gtouming.itemsync.domain.replication.VersionVector;
 import github.gtouming.itemsync.store.blob.BlobStore;
 import github.gtouming.itemsync.store.metadata.MetadataStore;
 import github.gtouming.itemsync.sync.apply.PhysicalPathResolver;
-import github.gtouming.itemsync.sync.engine.transport.ManifestSnapshot;
 import github.gtouming.itemsync.sync.ignore.IgnoreFileLoader;
 import github.gtouming.itemsync.sync.ignore.IgnoreRules;
 import github.gtouming.itemsync.sync.scan.FileScanner;
@@ -110,7 +109,7 @@ public final class LocalReconciler {
             }
         }
 
-        return manifestSince(0).entries();
+        return manifest();
     }
 
     private void recordScannedFile(ScannedEntry entry, VersionVector vector) throws IOException {
@@ -138,18 +137,8 @@ public final class LocalReconciler {
         }
     }
 
-    public ManifestSnapshot manifestSince(long sinceSequence) throws IOException {
-        long current = store.items().currentSequence(groupId);
-        long since = sinceSequence > current ? 0 : sinceSequence;
-        List<ManifestEntry> entries = new ArrayList<>();
-        for (MetadataStore.ItemRepository.ChangedItem changed
-                : store.items().changedSince(groupId, since, current)) {
-            ManifestEntry entry = toEntry(changed.item());
-            if (entry != null) {
-                entries.add(entry);
-            }
-        }
-        return new ManifestSnapshot(Compat.copyList(entries), current);
+    public List<ManifestEntry> manifest() {
+        return toEntries(allItems());
     }
 
     public ManifestEntry toEntry(Item item) {
