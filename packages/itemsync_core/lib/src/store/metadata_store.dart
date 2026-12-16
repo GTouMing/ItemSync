@@ -408,6 +408,11 @@ final class SqliteMetadataStore {
     );
   }
 
+  Conflict? findConflict(ConflictId id) {
+    final rows = _db.select('SELECT * FROM conflict WHERE id = ?', [id.value]);
+    return rows.isEmpty ? null : _mapConflict(rows.first);
+  }
+
   List<Conflict> openConflicts(GroupId groupId) => _db
       .select(
         '''SELECT c.* FROM conflict c
