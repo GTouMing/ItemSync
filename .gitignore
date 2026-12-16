@@ -39,5 +39,13 @@ local.properties
 ### VS Code ###
 .vscode/
 
+### Dart / Flutter ###
+.dart_tool/
+.packages
+pubspec.lock
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+
 ### Mac OS ###
 .DS_Store

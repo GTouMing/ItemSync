@@ -71,8 +71,8 @@ web/                      # 标准 Vue 3 + Vite 课程设计演示端（阶段�
    - [x] 局域网 UDP 组播发现（`LanDiscovery`）与在线状态跟踪（`PresenceTracker`）。
    - [x] 本机密码哈希（PBKDF2-HMAC-SHA256）、会话令牌管理、`ItemSyncNode`、`LocalManagementBackend` 与 `ManagementHttpServer`（对齐 [管理接口契约.md](管理接口契约.md)）。
    - [x] 双节点端到端同步、冲突解决、版本恢复与 HTTP 管理集成测试。
-3. **渐进移除旧 Java/Gradle 目录（待执行）**
-   - [ ] 在 `v2-dart` 上移除旧 Java/Gradle 模块（`master` 分支完整保留阶段一 Java 基线）。
+3. **渐进移除旧 Java/Gradle 目录（已完成）**
+   - [x] 在 `v2-dart` 上移除旧 Java/Gradle 模块（`master` 分支完整保留阶段一 Java 基线）。
 4. **Flutter 主交互端（`app/`，待执行）**
    - 桌面宽屏双栏 + 移动单栏响应式界面：解锁/设置密码、同步组管理、设备在线与双向信任、立即同步、冲突处理、版本历史恢复、同步规则、本机设置。
    - Windows 集成：系统托盘（打开窗口/全部同步/退出）、开机自启、锁屏撤销管理会话、关闭窗口后台常驻。
