@@ -64,13 +64,38 @@ final class _InMemoryBackend implements ManagementBackend {
     _groups.removeWhere((g) => g.id == id.value);
   }
 
+  final List<ManagementDeviceRow> _devices = [
+    const ManagementDeviceRow(
+      id: 'phone-01',
+      name: 'Android 随身机',
+      presence: 'ONLINE',
+      locallyTrusted: false,
+      remoteTrust: 'UNKNOWN',
+    ),
+  ];
+
   @override
-  Future<List<ManagementDeviceRow>> devices(GroupId id) async => const [];
+  Future<List<ManagementDeviceRow>> devices(GroupId id) async => List.unmodifiable(_devices);
 
   @override
   Future<List<ManagementDeviceRow>> setDeviceTrust(
-          GroupId id, DeviceId deviceId, bool trusted) async =>
-      const [];
+    GroupId id,
+    DeviceId deviceId,
+    bool trusted,
+  ) async {
+    for (var i = 0; i < _devices.length; i++) {
+      if (_devices[i].id == deviceId.value) {
+        _devices[i] = ManagementDeviceRow(
+          id: _devices[i].id,
+          name: _devices[i].name,
+          presence: _devices[i].presence,
+          locallyTrusted: trusted,
+          remoteTrust: _devices[i].remoteTrust,
+        );
+      }
+    }
+    return List.unmodifiable(_devices);
+  }
 
   @override
   Future<Map<String, Object?>> nodeStatus() async => const {
@@ -194,6 +219,8 @@ void main() {
 
     expect(find.text('同步组 (1/5)'), findsOneWidget);
     expect(find.text('课程设计'), findsWidgets);
+    expect(find.text('Android 随身机'), findsOneWidget);
+    expect(find.text('对方：未知'), findsOneWidget);
 
     await tester.tap(find.text('版本历史'));
     await tester.pumpAndSettle();
@@ -211,6 +238,26 @@ void main() {
     await tester.tap(find.byKey(const Key('lock_submit_button')));
     await tester.pumpAndSettle();
     expect(find.text('同步组 (1/5)'), findsOneWidget);
+  });
+
+  testWidgets('ItemSyncApp renders narrow mobile layout cleanly without overflow', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final backend = _InMemoryBackend();
+    await backend.setLocalPassword('mobile-pass');
+    await backend.createGroup('移动同步组', '/storage/emulated/0/Sync');
+
+    final controller = AppController(backend: backend);
+    await controller.unlock('mobile-pass');
+
+    await tester.pumpWidget(ItemSyncApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    expect(find.text('移动同步组'), findsOneWidget);
+    expect(find.text('Android 随身机'), findsOneWidget);
+    expect(find.byType(NavigationBar), findsOneWidget);
   });
 
   test('AppController integrates with real ItemSyncNode and LocalManagementBackend', () async {

@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'platform/android_platform_bridge.dart';
 import 'state/app_controller.dart';
+import 'ui/design_tokens.dart';
 import 'ui/home_shell.dart';
 import 'ui/lock_screen.dart';
 
@@ -88,10 +89,7 @@ final class ItemSyncApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: 'ItemSync',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1D4ED8)),
-          useMaterial3: true,
-        ),
+        theme: buildItemSyncTheme(),
         home: ListenableBuilder(
           listenable: controller,
           builder: (context, _) => controller.unlocked
