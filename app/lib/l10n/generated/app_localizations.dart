@@ -266,6 +266,24 @@ abstract class AppLocalizations {
   /// **'取消'**
   String get actionCancel;
 
+  /// No description provided for @windowMinimize.
+  ///
+  /// In zh, this message translates to:
+  /// **'最小化'**
+  String get windowMinimize;
+
+  /// No description provided for @windowMaximize.
+  ///
+  /// In zh, this message translates to:
+  /// **'最大化'**
+  String get windowMaximize;
+
+  /// No description provided for @windowRestore.
+  ///
+  /// In zh, this message translates to:
+  /// **'向下还原'**
+  String get windowRestore;
+
   /// No description provided for @sidebarGroupsTitle.
   ///
   /// In zh, this message translates to:

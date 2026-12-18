@@ -4,6 +4,7 @@ import '../l10n/generated/app_localizations.dart';
 import '../state/app_controller.dart';
 import '../state/locale_preference.dart';
 import 'design_tokens.dart';
+import 'window_chrome.dart';
 
 enum _LocalLockError { empty, mismatch }
 
@@ -65,150 +66,160 @@ final class _LockScreenState extends State<LockScreen> {
     return Scaffold(
       backgroundColor: AppPalette.rail,
       body: SafeArea(
-        child: Stack(
+        child: Column(
           children: [
-            Positioned(
-              top: 12,
-              right: 16,
-              child: _LanguageMenuButton(controller: ctrl),
+            SizedBox(
+              height: 38,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Expanded(child: WindowDragArea(child: SizedBox.expand())),
+                  Center(child: _LanguageMenuButton(controller: ctrl)),
+                  const SizedBox(width: 4),
+                  const WindowCaptionButtons(height: 38),
+                ],
+              ),
             ),
-            Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 360),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.fromLTRB(26, 26, 26, 24),
-                        decoration: BoxDecoration(
-                          color: AppPalette.canvas,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppPalette.line),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x0D182026),
-                              blurRadius: 18,
-                              offset: Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                Container(
-                                  width: 28,
-                                  height: 28,
-                                  decoration: BoxDecoration(
-                                    color: AppPalette.accentSoft,
-                                    borderRadius: BorderRadius.circular(6),
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 28),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 360),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.fromLTRB(26, 26, 26, 24),
+                          decoration: BoxDecoration(
+                            color: AppPalette.canvas,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppPalette.line),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x0D182026),
+                                blurRadius: 18,
+                                offset: Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 28,
+                                    height: 28,
+                                    decoration: BoxDecoration(
+                                      color: AppPalette.accentSoft,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: const Icon(
+                                      Icons.sync_alt,
+                                      size: 16,
+                                      color: AppPalette.accent,
+                                    ),
                                   ),
-                                  child: const Icon(
-                                    Icons.sync_alt,
-                                    size: 16,
-                                    color: AppPalette.accent,
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    l10n.appTitle,
+                                    style: Theme.of(context).textTheme.titleMedium,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 18),
+                              Text(
+                                isSetup ? l10n.lockHeadingSetup : l10n.lockHeadingUnlock,
+                                style: Theme.of(context).textTheme.headlineSmall,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                isSetup ? l10n.lockSubtitleSetup : l10n.lockSubtitleUnlock,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                              const SizedBox(height: 18),
+                              TextField(
+                                key: const Key('lock_password_field'),
+                                controller: _passwordController,
+                                obscureText: _obscurePassword,
+                                autofocus: true,
+                                decoration: InputDecoration(
+                                  labelText: isSetup
+                                      ? l10n.lockFieldSetupLabel
+                                      : l10n.lockFieldUnlockLabel,
+                                  suffixIcon: IconButton(
+                                    tooltip: _obscurePassword
+                                        ? l10n.lockShowPasswordTooltip
+                                        : l10n.lockHidePasswordTooltip,
+                                    onPressed: () =>
+                                        setState(() => _obscurePassword = !_obscurePassword),
+                                    icon: Icon(
+                                      _obscurePassword
+                                          ? Icons.visibility_outlined
+                                          : Icons.visibility_off_outlined,
+                                      size: 18,
+                                      color: AppPalette.muted,
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(width: 10),
-                                Text(
-                                  l10n.appTitle,
-                                  style: Theme.of(context).textTheme.titleMedium,
+                                onSubmitted: (_) => isSetup ? null : _submit(),
+                              ),
+                              if (isSetup) ...[
+                                const SizedBox(height: 12),
+                                TextField(
+                                  key: const Key('lock_confirm_field'),
+                                  controller: _confirmController,
+                                  obscureText: _obscurePassword,
+                                  decoration: InputDecoration(
+                                    labelText: l10n.lockFieldConfirmLabel,
+                                  ),
+                                  onSubmitted: (_) => _submit(),
                                 ),
                               ],
-                            ),
-                            const SizedBox(height: 18),
-                            Text(
-                              isSetup ? l10n.lockHeadingSetup : l10n.lockHeadingUnlock,
-                              style: Theme.of(context).textTheme.headlineSmall,
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              isSetup ? l10n.lockSubtitleSetup : l10n.lockSubtitleUnlock,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            const SizedBox(height: 18),
-                            TextField(
-                              key: const Key('lock_password_field'),
-                              controller: _passwordController,
-                              obscureText: _obscurePassword,
-                              autofocus: true,
-                              decoration: InputDecoration(
-                                labelText:
-                                    isSetup ? l10n.lockFieldSetupLabel : l10n.lockFieldUnlockLabel,
-                                suffixIcon: IconButton(
-                                  tooltip: _obscurePassword
-                                      ? l10n.lockShowPasswordTooltip
-                                      : l10n.lockHidePasswordTooltip,
-                                  onPressed: () =>
-                                      setState(() => _obscurePassword = !_obscurePassword),
-                                  icon: Icon(
-                                    _obscurePassword
-                                        ? Icons.visibility_outlined
-                                        : Icons.visibility_off_outlined,
-                                    size: 18,
-                                    color: AppPalette.muted,
+                              if (errorText != null) ...[
+                                const SizedBox(height: 12),
+                                Text(
+                                  errorText,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: AppPalette.crimson,
+                                    fontWeight: FontWeight.w500,
                                   ),
                                 ),
-                              ),
-                              onSubmitted: (_) => isSetup ? null : _submit(),
-                            ),
-                            if (isSetup) ...[
-                              const SizedBox(height: 12),
-                              TextField(
-                                key: const Key('lock_confirm_field'),
-                                controller: _confirmController,
-                                obscureText: _obscurePassword,
-                                decoration: InputDecoration(
-                                  labelText: l10n.lockFieldConfirmLabel,
-                                ),
-                                onSubmitted: (_) => _submit(),
-                              ),
-                            ],
-                            if (errorText != null) ...[
-                              const SizedBox(height: 12),
-                              Text(
-                                errorText,
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  color: AppPalette.crimson,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 18),
-                            SizedBox(
-                              height: 40,
-                              child: FilledButton(
-                                key: const Key('lock_submit_button'),
-                                onPressed: ctrl.busy ? null : _submit,
-                                child: ctrl.busy
-                                    ? const SizedBox(
-                                        height: 16,
-                                        width: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: Colors.white,
+                              ],
+                              const SizedBox(height: 18),
+                              SizedBox(
+                                height: 40,
+                                child: FilledButton(
+                                  key: const Key('lock_submit_button'),
+                                  onPressed: ctrl.busy ? null : _submit,
+                                  child: ctrl.busy
+                                      ? const SizedBox(
+                                          height: 16,
+                                          width: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      : Text(
+                                          isSetup ? l10n.lockSubmitSetup : l10n.lockSubmitUnlock,
                                         ),
-                                      )
-                                    : Text(
-                                        isSetup ? l10n.lockSubmitSetup : l10n.lockSubmitUnlock,
-                                      ),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        l10n.lockSecurityNote,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 12, color: AppPalette.muted),
-                      ),
-                    ],
+                        const SizedBox(height: 12),
+                        Text(
+                          l10n.lockSecurityNote,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 12, color: AppPalette.muted),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

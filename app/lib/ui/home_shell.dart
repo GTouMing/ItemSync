@@ -6,6 +6,7 @@ import '../l10n/generated/app_localizations.dart';
 import '../state/app_controller.dart';
 import 'design_tokens.dart';
 import 'group_panels.dart';
+import 'window_chrome.dart';
 
 enum _GroupMenuAction { rename, changeRoot, toggleEnabled, delete }
 
@@ -115,24 +116,29 @@ final class _HomeShellState extends State<HomeShell> {
     return Scaffold(
       backgroundColor: AppPalette.canvas,
       appBar: AppBar(
-        titleSpacing: 8,
-        title: _showingSettings
-            ? Text(l10n.tabSettings)
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    group?.name ?? l10n.appTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+        titleSpacing: 4,
+        title: WindowDragArea(
+          child: SizedBox(
+            width: double.infinity,
+            child: _showingSettings
+                ? Text(l10n.tabSettings)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        group?.name ?? l10n.appTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (group != null)
+                        Text(
+                          group.id,
+                          style: AppTypography.mono(size: 11, color: AppPalette.muted),
+                        ),
+                    ],
                   ),
-                  if (group != null)
-                    Text(
-                      group.id,
-                      style: AppTypography.mono(size: 11, color: AppPalette.muted),
-                    ),
-                ],
-              ),
+          ),
+        ),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
           child: Divider(height: 1),
@@ -142,19 +148,23 @@ final class _HomeShellState extends State<HomeShell> {
             IconButton(
               key: const Key('sync_group_button'),
               tooltip: l10n.actionSyncNow,
+              visualDensity: VisualDensity.compact,
               onPressed: (!running || ctrl.busy) ? null : ctrl.syncSelectedGroup,
-              icon: const Icon(Icons.sync, size: 20),
+              icon: const Icon(Icons.sync, size: 19),
             ),
           IconButton(
             tooltip: l10n.tooltipRefreshStatus,
+            visualDensity: VisualDensity.compact,
             onPressed: ctrl.busy ? null : ctrl.refreshAll,
-            icon: const Icon(Icons.refresh, size: 20),
+            icon: const Icon(Icons.refresh, size: 19),
           ),
           IconButton(
             tooltip: l10n.tooltipLockUi,
+            visualDensity: VisualDensity.compact,
             onPressed: ctrl.lock,
-            icon: const Icon(Icons.lock_outline, size: 20),
+            icon: const Icon(Icons.lock_outline, size: 19),
           ),
+          const WindowCaptionButtons(height: kToolbarHeight),
         ],
       ),
       drawer: Drawer(
@@ -356,55 +366,57 @@ final class _OuterSidebar extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 8, 14),
-            child: Row(
-              children: [
-                Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    color: AppPalette.accent,
-                    borderRadius: BorderRadius.circular(6),
+          WindowDragArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+              child: Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: AppPalette.accent,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Icon(Icons.sync_alt, size: 15, color: Colors.white),
                   ),
-                  child: const Icon(Icons.sync_alt, size: 15, color: Colors.white),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l10n.appTitle,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: AppPalette.ink,
-                        ),
-                      ),
-                      if (displayName != null && displayName.isNotEmpty)
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11.5, color: AppPalette.muted),
+                          l10n.appTitle,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: AppPalette.ink,
+                          ),
                         ),
-                    ],
+                        if (displayName != null && displayName.isNotEmpty)
+                          Text(
+                            displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11.5, color: AppPalette.muted),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-                IconButton(
-                  tooltip: l10n.actionSyncAll,
-                  onPressed: controller.busy ? null : controller.syncAll,
-                  icon: const Icon(Icons.sync, size: 18, color: AppPalette.muted),
-                  visualDensity: VisualDensity.compact,
-                ),
-                IconButton(
-                  tooltip: l10n.tooltipRefreshStatus,
-                  onPressed: controller.busy ? null : controller.refreshAll,
-                  icon: const Icon(Icons.refresh, size: 18, color: AppPalette.muted),
-                  visualDensity: VisualDensity.compact,
-                ),
-              ],
+                  IconButton(
+                    tooltip: l10n.actionSyncAll,
+                    onPressed: controller.busy ? null : controller.syncAll,
+                    icon: const Icon(Icons.sync, size: 18, color: AppPalette.muted),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  IconButton(
+                    tooltip: l10n.tooltipRefreshStatus,
+                    onPressed: controller.busy ? null : controller.refreshAll,
+                    icon: const Icon(Icons.refresh, size: 18, color: AppPalette.muted),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
             ),
           ),
           const Divider(height: 1),
@@ -732,12 +744,24 @@ final class _GroupWorkspaceHeader extends StatelessWidget {
 
     if (group == null) {
       return Container(
-        padding: const EdgeInsets.fromLTRB(28, 18, 24, 16),
         decoration: const BoxDecoration(
           color: AppPalette.canvas,
           border: Border(bottom: BorderSide(color: AppPalette.line)),
         ),
-        child: Text(l10n.headerWorkbench, style: Theme.of(context).textTheme.titleLarge),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: WindowDragArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(28, 14, 16, 14),
+                  child: Text(l10n.headerWorkbench, style: Theme.of(context).textTheme.titleLarge),
+                ),
+              ),
+            ),
+            const WindowCaptionButtons(height: 40),
+          ],
+        ),
       );
     }
 
@@ -749,56 +773,66 @@ final class _GroupWorkspaceHeader extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(28, 18, 24, 12),
-            child: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    group.name,
-                    style: Theme.of(context).textTheme.titleLarge,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                InkWell(
-                  borderRadius: BorderRadius.circular(4),
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: group.id));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(l10n.snackbarGroupIdCopied(group.id))),
-                    );
-                  },
-                  child: Tooltip(
-                    message: l10n.tooltipCopyGroupId,
-                    child: MonoTag(group.id),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                if (running)
-                  StatusPill.signal(l10n.statusRunning)
-                else
-                  StatusPill.neutral(l10n.statusDisabled),
-                const Spacer(),
-                if (controller.busy)
-                  const Padding(
-                    padding: EdgeInsets.only(right: 12),
-                    child: SizedBox(
-                      width: 15,
-                      height: 15,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: WindowDragArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(28, 12, 16, 10),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            group.name,
+                            style: Theme.of(context).textTheme.titleLarge,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(4),
+                          onTap: () {
+                            Clipboard.setData(ClipboardData(text: group.id));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l10n.snackbarGroupIdCopied(group.id))),
+                            );
+                          },
+                          child: Tooltip(
+                            message: l10n.tooltipCopyGroupId,
+                            child: MonoTag(group.id),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        if (running)
+                          StatusPill.signal(l10n.statusRunning)
+                        else
+                          StatusPill.neutral(l10n.statusDisabled),
+                        const Spacer(),
+                        if (controller.busy)
+                          const Padding(
+                            padding: EdgeInsets.only(right: 12),
+                            child: SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                        FilledButton.icon(
+                          key: const Key('sync_group_button'),
+                          onPressed:
+                              (!running || controller.busy) ? null : controller.syncSelectedGroup,
+                          icon: const Icon(Icons.sync, size: 16),
+                          label: Text(l10n.actionSyncNow),
+                        ),
+                      ],
                     ),
                   ),
-                FilledButton.icon(
-                  key: const Key('sync_group_button'),
-                  onPressed:
-                      (!running || controller.busy) ? null : controller.syncSelectedGroup,
-                  icon: const Icon(Icons.sync, size: 16),
-                  label: Text(l10n.actionSyncNow),
                 ),
-              ],
-            ),
+              ),
+              const WindowCaptionButtons(height: 40),
+            ],
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -884,29 +918,41 @@ final class _SettingsHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return Container(
-      padding: const EdgeInsets.fromLTRB(28, 18, 24, 16),
       decoration: const BoxDecoration(
         color: AppPalette.canvas,
         border: Border(bottom: BorderSide(color: AppPalette.line)),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(l10n.tabSettings, style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 2),
-                Text(l10n.settingsSubtitle, style: Theme.of(context).textTheme.bodySmall),
-              ],
+            child: WindowDragArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(28, 12, 16, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(l10n.tabSettings, style: Theme.of(context).textTheme.titleLarge),
+                          const SizedBox(height: 2),
+                          Text(l10n.settingsSubtitle, style: Theme.of(context).textTheme.bodySmall),
+                        ],
+                      ),
+                    ),
+                    if (hasGroup)
+                      OutlinedButton.icon(
+                        onPressed: onBackToGroup,
+                        icon: const Icon(Icons.arrow_back, size: 15),
+                        label: Text(l10n.tooltipBackToGroup),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
-          if (hasGroup)
-            OutlinedButton.icon(
-              onPressed: onBackToGroup,
-              icon: const Icon(Icons.arrow_back, size: 15),
-              label: Text(l10n.tooltipBackToGroup),
-            ),
+          const WindowCaptionButtons(height: 40),
         ],
       ),
     );

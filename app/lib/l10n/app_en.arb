@@ -31,6 +31,9 @@
   "tooltipLockUi": "Lock UI",
   "actionClose": "Close",
   "actionCancel": "Cancel",
+  "windowMinimize": "Minimize",
+  "windowMaximize": "Maximize",
+  "windowRestore": "Restore",
 
   "sidebarGroupsTitle": "Sync Groups ({count}/5)",
   "sidebarEmptyHint": "No sync groups yet.\nCreate a new group or join an existing one below.",

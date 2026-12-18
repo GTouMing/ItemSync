@@ -36,6 +36,9 @@
   "tooltipLockUi": "锁定界面",
   "actionClose": "关闭",
   "actionCancel": "取消",
+  "windowMinimize": "最小化",
+  "windowMaximize": "最大化",
+  "windowRestore": "向下还原",
 
   "sidebarGroupsTitle": "同步组 ({count}/5)",
   "@sidebarGroupsTitle": {

@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'l10n/generated/app_localizations.dart';
 import 'platform/android_platform_bridge.dart';
+import 'platform/desktop_window_bridge.dart';
 import 'state/app_controller.dart';
 import 'state/locale_preference.dart';
 import 'ui/design_tokens.dart';
@@ -46,6 +47,7 @@ Future<Directory> _resolveDataDir() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await DesktopWindowBridge.initialize();
 
   try {
     final dataDir = await _resolveDataDir();
