@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:itemsync_core/itemsync_core.dart';
 
 import '../l10n/generated/app_localizations.dart';
 import '../state/app_controller.dart';
 import 'design_tokens.dart';
 import 'group_panels.dart';
 
-/// 响应式精密工作台壳层：
-/// - 桌面宽屏（>=840px）：左侧深石板同步组导航栏 + 右侧命令抬头与内嵌分页轨。
-/// - 移动窄屏（<840px）：顶栏 + 侧滑抽屉切组 + 底部精简导航栏。
+enum _GroupMenuAction { rename, changeRoot, toggleEnabled, delete }
+
+/// 极简内外双层主界面：
+/// - 左侧浅灰边栏（同步组外）：本机全局操作、同步组管理（新建/加入/重命名/换目录/启停/移除）、本机设置与锁定。
+/// - 右侧纯白主区（同步组内）：当前选中同步组的设备与信任、冲突处理、版本历史与同步规则；或在选中“本机设置”时展示本机配置。
 final class HomeShell extends StatefulWidget {
   final AppController controller;
 
@@ -19,32 +22,24 @@ final class HomeShell extends StatefulWidget {
 }
 
 final class _HomeShellState extends State<HomeShell> {
-  int _tabIndex = 0;
+  int _groupTabIndex = 0;
+  bool _showingSettings = false;
 
-  List<({String label, IconData icon, IconData activeIcon})> _tabs(AppLocalizations l10n) => [
-        (label: l10n.tabOverviewDevices, icon: Icons.hub_outlined, activeIcon: Icons.hub),
+  List<({String label, IconData icon, IconData activeIcon})> _groupTabs(AppLocalizations l10n) => [
+        (label: l10n.tabOverviewDevices, icon: Icons.devices_outlined, activeIcon: Icons.devices),
         (label: l10n.tabConflicts, icon: Icons.warning_amber_outlined, activeIcon: Icons.warning_amber),
         (label: l10n.tabHistory, icon: Icons.history_outlined, activeIcon: Icons.history),
         (label: l10n.tabRules, icon: Icons.tune_outlined, activeIcon: Icons.tune),
-        (label: l10n.tabSettings, icon: Icons.settings_outlined, activeIcon: Icons.settings),
       ];
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final tabs = _tabs(l10n);
     final ctrl = widget.controller;
+    final groupTabs = _groupTabs(l10n);
     final isWide = MediaQuery.sizeOf(context).width >= 840;
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
     final openConflicts = ctrl.conflicts.length;
-
-    final body = AnimatedSwitcher(
-      duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 140),
-      child: KeyedSubtree(
-        key: ValueKey<String>('tab-$_tabIndex-${ctrl.selectedGroupId ?? 'none'}'),
-        child: _buildTabBody(ctrl),
-      ),
-    );
 
     final fb = ctrl.feedback;
     final feedback = fb != null
@@ -56,32 +51,56 @@ final class _HomeShellState extends State<HomeShell> {
           )
         : null;
 
+    final Widget mainContent = AnimatedSwitcher(
+      duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 130),
+      child: _showingSettings
+          ? KeyedSubtree(
+              key: const ValueKey<String>('scope-settings'),
+              child: SettingsPanel(controller: ctrl),
+            )
+          : KeyedSubtree(
+              key: ValueKey<String>('scope-group-$_groupTabIndex-${ctrl.selectedGroupId ?? 'none'}'),
+              child: _buildGroupTabBody(ctrl),
+            ),
+    );
+
     if (isWide) {
       return Scaffold(
         backgroundColor: AppPalette.canvas,
         body: Row(
           children: [
             SizedBox(
-              width: 268,
-              child: _GroupRail(
+              width: 256,
+              child: _OuterSidebar(
                 controller: ctrl,
+                showingSettings: _showingSettings,
+                onSelectGroup: _selectGroup,
+                onOpenSettings: () => setState(() => _showingSettings = true),
                 onCreateGroup: () => _showGroupDialog(context, isJoin: false),
                 onJoinGroup: () => _showGroupDialog(context, isJoin: true),
+                onGroupAction: (g, act) => _handleGroupAction(context, g, act),
               ),
             ),
+            const VerticalDivider(width: 1),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _DesktopCommandHeader(
-                    controller: ctrl,
-                    selectedTabIndex: _tabIndex,
-                    conflictCount: openConflicts,
-                    tabs: tabs,
-                    onSelectTab: (i) => setState(() => _tabIndex = i),
-                  ),
+                  if (_showingSettings)
+                    _SettingsHeader(
+                      hasGroup: ctrl.selectedGroup != null,
+                      onBackToGroup: () => setState(() => _showingSettings = false),
+                    )
+                  else
+                    _GroupWorkspaceHeader(
+                      controller: ctrl,
+                      tabs: groupTabs,
+                      selectedTabIndex: _groupTabIndex,
+                      conflictCount: openConflicts,
+                      onSelectTab: (i) => setState(() => _groupTabIndex = i),
+                    ),
                   if (feedback != null) feedback,
-                  Expanded(child: body),
+                  Expanded(child: mainContent),
                 ],
               ),
             ),
@@ -90,30 +109,42 @@ final class _HomeShellState extends State<HomeShell> {
       );
     }
 
+    final group = ctrl.selectedGroup;
+    final running = ctrl.groupStatus?['running'] == true;
+
     return Scaffold(
       backgroundColor: AppPalette.canvas,
       appBar: AppBar(
         titleSpacing: 8,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              ctrl.selectedGroup?.name ?? l10n.appTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            if (ctrl.selectedGroup != null)
-              Text(
-                ctrl.selectedGroup!.id,
-                style: AppTypography.mono(size: 11, color: AppPalette.muted),
+        title: _showingSettings
+            ? Text(l10n.tabSettings)
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    group?.name ?? l10n.appTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (group != null)
+                    Text(
+                      group.id,
+                      style: AppTypography.mono(size: 11, color: AppPalette.muted),
+                    ),
+                ],
               ),
-          ],
-        ),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
           child: Divider(height: 1),
         ),
         actions: [
+          if (!_showingSettings && group != null)
+            IconButton(
+              key: const Key('sync_group_button'),
+              tooltip: l10n.actionSyncNow,
+              onPressed: (!running || ctrl.busy) ? null : ctrl.syncSelectedGroup,
+              icon: const Icon(Icons.sync, size: 20),
+            ),
           IconButton(
             tooltip: l10n.tooltipRefreshStatus,
             onPressed: ctrl.busy ? null : ctrl.refreshAll,
@@ -129,8 +160,17 @@ final class _HomeShellState extends State<HomeShell> {
       drawer: Drawer(
         backgroundColor: AppPalette.rail,
         child: SafeArea(
-          child: _GroupRail(
+          child: _OuterSidebar(
             controller: ctrl,
+            showingSettings: _showingSettings,
+            onSelectGroup: (id) {
+              Navigator.pop(context);
+              _selectGroup(id);
+            },
+            onOpenSettings: () {
+              Navigator.pop(context);
+              setState(() => _showingSettings = true);
+            },
             onCreateGroup: () {
               Navigator.pop(context);
               _showGroupDialog(context, isJoin: false);
@@ -139,49 +179,59 @@ final class _HomeShellState extends State<HomeShell> {
               Navigator.pop(context);
               _showGroupDialog(context, isJoin: true);
             },
-            onSelected: () => Navigator.pop(context),
+            onGroupAction: (g, act) {
+              Navigator.pop(context);
+              _handleGroupAction(context, g, act);
+            },
           ),
         ),
       ),
       body: Column(
         children: [
           if (feedback != null) feedback,
-          Expanded(child: body),
+          Expanded(child: mainContent),
         ],
       ),
-      bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: AppPalette.border)),
-        ),
-        child: NavigationBar(
-          height: 64,
-          selectedIndex: _tabIndex,
-          onDestinationSelected: (i) => setState(() => _tabIndex = i),
-          destinations: tabs.indexed.map((entry) {
-            final (idx, t) = entry;
-            final showBadge = idx == 1 && openConflicts > 0;
-            return NavigationDestination(
-              icon: Badge(
-                isLabelVisible: showBadge,
-                label: Text('$openConflicts'),
-                backgroundColor: AppPalette.crimson,
-                child: Icon(t.icon),
+      bottomNavigationBar: _showingSettings || group == null
+          ? null
+          : Container(
+              decoration: const BoxDecoration(
+                border: Border(top: BorderSide(color: AppPalette.line)),
               ),
-              selectedIcon: Badge(
-                isLabelVisible: showBadge,
-                label: Text('$openConflicts'),
-                backgroundColor: AppPalette.crimson,
-                child: Icon(t.activeIcon),
+              child: NavigationBar(
+                height: 62,
+                selectedIndex: _groupTabIndex,
+                onDestinationSelected: (i) => setState(() => _groupTabIndex = i),
+                destinations: groupTabs.indexed.map((entry) {
+                  final (idx, t) = entry;
+                  final showBadge = idx == 1 && openConflicts > 0;
+                  return NavigationDestination(
+                    icon: Badge(
+                      isLabelVisible: showBadge,
+                      label: Text('$openConflicts'),
+                      backgroundColor: AppPalette.crimson,
+                      child: Icon(t.icon),
+                    ),
+                    selectedIcon: Badge(
+                      isLabelVisible: showBadge,
+                      label: Text('$openConflicts'),
+                      backgroundColor: AppPalette.crimson,
+                      child: Icon(t.activeIcon),
+                    ),
+                    label: t.label,
+                  );
+                }).toList(),
               ),
-              label: t.label,
-            );
-          }).toList(),
-        ),
-      ),
+            ),
     );
   }
 
-  Widget _buildTabBody(AppController ctrl) => switch (_tabIndex) {
+  void _selectGroup(String groupId) {
+    setState(() => _showingSettings = false);
+    widget.controller.selectGroup(groupId);
+  }
+
+  Widget _buildGroupTabBody(AppController ctrl) => switch (_groupTabIndex) {
         0 => OverviewDevicesPanel(
             controller: ctrl,
             onCreateGroup: () => _showGroupDialog(context, isJoin: false),
@@ -189,8 +239,7 @@ final class _HomeShellState extends State<HomeShell> {
           ),
         1 => ConflictsPanel(controller: ctrl),
         2 => HistoryPanel(controller: ctrl),
-        3 => RulesPanel(controller: ctrl),
-        _ => SettingsPanel(controller: ctrl),
+        _ => RulesPanel(controller: ctrl),
       };
 
   Future<void> _showGroupDialog(BuildContext context, {required bool isJoin}) async {
@@ -199,26 +248,479 @@ final class _HomeShellState extends State<HomeShell> {
       builder: (_) => _GroupFormDialog(isJoin: isJoin),
     );
     if (result == null) return;
-    if (isJoin) {
-      await widget.controller.joinGroup(result.id, result.name, result.root);
-    } else {
-      await widget.controller.createGroup(result.name, result.root);
+    final ok = isJoin
+        ? await widget.controller.joinGroup(result.id, result.name, result.root)
+        : await widget.controller.createGroup(result.name, result.root);
+    if (ok && mounted) {
+      setState(() => _showingSettings = false);
+    }
+  }
+
+  Future<void> _handleGroupAction(
+    BuildContext context,
+    ManagementGroupRow group,
+    _GroupMenuAction action,
+  ) async {
+    final ctrl = widget.controller;
+    if (ctrl.selectedGroupId != group.id) {
+      await ctrl.selectGroup(group.id);
+    }
+    if (!context.mounted) return;
+    final l10n = AppLocalizations.of(context)!;
+
+    switch (action) {
+      case _GroupMenuAction.rename:
+        final next = await showDialog<String>(
+          context: context,
+          builder: (_) => _SingleTextDialog(
+            title: l10n.dialogRenameTitle,
+            label: l10n.fieldGroupNameLabel,
+            initialValue: group.name,
+            confirmText: l10n.actionSaveName,
+          ),
+        );
+        if (next != null && next.trim().isNotEmpty) {
+          await ctrl.renameSelectedGroup(next);
+        }
+      case _GroupMenuAction.changeRoot:
+        final currentRoot = (ctrl.groupStatus?['root'] as String?) ?? '';
+        final next = await showDialog<String>(
+          context: context,
+          builder: (_) => _SingleTextDialog(
+            title: l10n.dialogChangeRootTitle,
+            label: l10n.fieldNewRootLabel,
+            initialValue: currentRoot,
+            confirmText: l10n.actionConfirmChange,
+            mono: true,
+          ),
+        );
+        if (next != null && next.trim().isNotEmpty) {
+          await ctrl.changeSelectedGroupRoot(next);
+        }
+      case _GroupMenuAction.toggleEnabled:
+        await ctrl.setSelectedGroupEnabled(!group.enabled);
+      case _GroupMenuAction.delete:
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.dialogDeleteGroupTitle),
+            content: Text(l10n.dialogDeleteGroupContent(group.name)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.actionCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                style: FilledButton.styleFrom(backgroundColor: AppPalette.crimson),
+                child: Text(l10n.actionConfirmDelete),
+              ),
+            ],
+          ),
+        );
+        if (ok == true) {
+          await ctrl.deleteSelectedGroup();
+        }
     }
   }
 }
 
-final class _DesktopCommandHeader extends StatelessWidget {
+/// 左侧边栏（同步组外）：本机品牌与全局同步、同步组列表与组操作菜单、本机设置与锁定入口。
+final class _OuterSidebar extends StatelessWidget {
   final AppController controller;
+  final bool showingSettings;
+  final ValueChanged<String> onSelectGroup;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onCreateGroup;
+  final VoidCallback onJoinGroup;
+  final void Function(ManagementGroupRow group, _GroupMenuAction action) onGroupAction;
+
+  const _OuterSidebar({
+    required this.controller,
+    required this.showingSettings,
+    required this.onSelectGroup,
+    required this.onOpenSettings,
+    required this.onCreateGroup,
+    required this.onJoinGroup,
+    required this.onGroupAction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final groups = controller.groups;
+    final displayName = controller.nodeStatus?['displayName'] as String?;
+
+    return Container(
+      color: AppPalette.rail,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 8, 14),
+            child: Row(
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: AppPalette.accent,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Icon(Icons.sync_alt, size: 15, color: Colors.white),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l10n.appTitle,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: AppPalette.ink,
+                        ),
+                      ),
+                      if (displayName != null && displayName.isNotEmpty)
+                        Text(
+                          displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11.5, color: AppPalette.muted),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: l10n.actionSyncAll,
+                  onPressed: controller.busy ? null : controller.syncAll,
+                  icon: const Icon(Icons.sync, size: 18, color: AppPalette.muted),
+                  visualDensity: VisualDensity.compact,
+                ),
+                IconButton(
+                  tooltip: l10n.tooltipRefreshStatus,
+                  onPressed: controller.busy ? null : controller.refreshAll,
+                  icon: const Icon(Icons.refresh, size: 18, color: AppPalette.muted),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 12, 6),
+            child: Text(
+              l10n.sidebarGroupsTitle(groups.length),
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppPalette.muted,
+              ),
+            ),
+          ),
+          Expanded(
+            child: groups.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Text(
+                        l10n.sidebarEmptyHint,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppPalette.muted,
+                          height: 1.5,
+                        ),
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    itemCount: groups.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 3),
+                    itemBuilder: (_, index) {
+                      final g = groups[index];
+                      final selected = !showingSettings && g.id == controller.selectedGroupId;
+                      return _SidebarGroupItem(
+                        group: g,
+                        selected: selected,
+                        busy: controller.busy,
+                        onTap: () => onSelectGroup(g.id),
+                        onAction: (act) => onGroupAction(g, act),
+                      );
+                    },
+                  ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    key: const Key('create_group_button'),
+                    onPressed: controller.busy ? null : onCreateGroup,
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                    ),
+                    icon: const Icon(Icons.add, size: 16),
+                    label: Text(
+                      l10n.actionCreateGroup,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const Key('join_group_button'),
+                    onPressed: controller.busy ? null : onJoinGroup,
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: AppPalette.canvas,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                    ),
+                    icon: const Icon(Icons.group_add_outlined, size: 15),
+                    label: Text(
+                      l10n.actionJoinGroup,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                  child: Text(
+                    l10n.sidebarGlobalSection,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppPalette.muted,
+                    ),
+                  ),
+                ),
+                _SidebarNavRow(
+                  key: const Key('sidebar_settings_button'),
+                  icon: showingSettings ? Icons.settings : Icons.settings_outlined,
+                  label: l10n.tabSettings,
+                  selected: showingSettings,
+                  onTap: onOpenSettings,
+                ),
+                const SizedBox(height: 2),
+                Tooltip(
+                  message: l10n.tooltipLockUi,
+                  child: _SidebarNavRow(
+                    icon: Icons.lock_outline,
+                    label: l10n.tooltipLockUi,
+                    selected: false,
+                    onTap: controller.lock,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+final class _SidebarGroupItem extends StatelessWidget {
+  final ManagementGroupRow group;
+  final bool selected;
+  final bool busy;
+  final VoidCallback onTap;
+  final ValueChanged<_GroupMenuAction> onAction;
+
+  const _SidebarGroupItem({
+    required this.group,
+    required this.selected,
+    required this.busy,
+    required this.onTap,
+    required this.onAction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return Material(
+      color: selected ? AppPalette.railActive : Colors.transparent,
+      borderRadius: BorderRadius.circular(6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        hoverColor: AppPalette.railHover,
+        onTap: onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(6),
+            border: selected ? Border.all(color: AppPalette.line) : null,
+          ),
+          padding: const EdgeInsets.fromLTRB(8, 8, 2, 8),
+          child: Row(
+            children: [
+              Container(
+                width: 3,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: selected ? AppPalette.accent : Colors.transparent,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      group.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                        color: AppPalette.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: group.enabled ? AppPalette.signal : AppPalette.lineStrong,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          group.id,
+                          style: AppTypography.mono(size: 11.5, color: AppPalette.muted),
+                        ),
+                        if (!group.enabled) ...[
+                          const SizedBox(width: 6),
+                          Text(
+                            l10n.statusDisabled,
+                            style: const TextStyle(fontSize: 11, color: AppPalette.muted),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              PopupMenuButton<_GroupMenuAction>(
+                enabled: !busy,
+                tooltip: l10n.tooltipGroupActions,
+                icon: const Icon(Icons.more_horiz, size: 17, color: AppPalette.muted),
+                padding: EdgeInsets.zero,
+                onSelected: onAction,
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: _GroupMenuAction.rename,
+                    child: Text(l10n.actionRename),
+                  ),
+                  PopupMenuItem(
+                    value: _GroupMenuAction.changeRoot,
+                    child: Text(l10n.actionChangeRoot),
+                  ),
+                  PopupMenuItem(
+                    value: _GroupMenuAction.toggleEnabled,
+                    child: Text(
+                      group.enabled ? l10n.actionDisableGroup : l10n.actionEnableGroup,
+                    ),
+                  ),
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: _GroupMenuAction.delete,
+                    child: Text(
+                      l10n.actionDeleteGroup,
+                      style: const TextStyle(color: AppPalette.crimson),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+final class _SidebarNavRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SidebarNavRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: selected ? AppPalette.railActive : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          hoverColor: AppPalette.railHover,
+          onTap: onTap,
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(6),
+              border: selected ? Border.all(color: AppPalette.line) : null,
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 17,
+                  color: selected ? AppPalette.accent : AppPalette.muted,
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? AppPalette.ink : AppPalette.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+}
+
+/// 右侧「同步组内」顶栏：仅呈现当前组标识、运行态、立即同步与 4 个组内分页。
+final class _GroupWorkspaceHeader extends StatelessWidget {
+  final AppController controller;
+  final List<({String label, IconData icon, IconData activeIcon})> tabs;
   final int selectedTabIndex;
   final int conflictCount;
-  final List<({String label, IconData icon, IconData activeIcon})> tabs;
   final ValueChanged<int> onSelectTab;
 
-  const _DesktopCommandHeader({
+  const _GroupWorkspaceHeader({
     required this.controller,
+    required this.tabs,
     required this.selectedTabIndex,
     required this.conflictCount,
-    required this.tabs,
     required this.onSelectTab,
   });
 
@@ -228,83 +730,78 @@ final class _DesktopCommandHeader extends StatelessWidget {
     final group = controller.selectedGroup;
     final running = controller.groupStatus?['running'] == true;
 
+    if (group == null) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(28, 18, 24, 16),
+        decoration: const BoxDecoration(
+          color: AppPalette.canvas,
+          border: Border(bottom: BorderSide(color: AppPalette.line)),
+        ),
+        child: Text(l10n.headerWorkbench, style: Theme.of(context).textTheme.titleLarge),
+      );
+    }
+
     return Container(
       decoration: const BoxDecoration(
-        color: AppPalette.surface,
-        border: Border(bottom: BorderSide(color: AppPalette.border)),
+        color: AppPalette.canvas,
+        border: Border(bottom: BorderSide(color: AppPalette.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 14, 20, 12),
+            padding: const EdgeInsets.fromLTRB(28, 18, 24, 12),
             child: Row(
               children: [
-                if (group != null) ...[
-                  Flexible(
-                    child: Text(
-                      group.name,
-                      style: Theme.of(context).textTheme.titleLarge,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(4),
-                    onTap: () {
-                      Clipboard.setData(ClipboardData(text: group.id));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(l10n.snackbarGroupIdCopied(group.id))),
-                      );
-                    },
-                    child: Tooltip(
-                      message: l10n.tooltipCopyGroupId,
-                      child: MonoTag(group.id),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  if (running)
-                    StatusPill.signal(l10n.statusRunning)
-                  else
-                    StatusPill.neutral(l10n.statusDisabled),
-                ] else
-                  Text(
-                    l10n.headerWorkbench,
+                Flexible(
+                  child: Text(
+                    group.name,
                     style: Theme.of(context).textTheme.titleLarge,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
+                ),
+                const SizedBox(width: 10),
+                InkWell(
+                  borderRadius: BorderRadius.circular(4),
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: group.id));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(l10n.snackbarGroupIdCopied(group.id))),
+                    );
+                  },
+                  child: Tooltip(
+                    message: l10n.tooltipCopyGroupId,
+                    child: MonoTag(group.id),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                if (running)
+                  StatusPill.signal(l10n.statusRunning)
+                else
+                  StatusPill.neutral(l10n.statusDisabled),
                 const Spacer(),
                 if (controller.busy)
                   const Padding(
                     padding: EdgeInsets.only(right: 12),
                     child: SizedBox(
-                      width: 16,
-                      height: 16,
+                      width: 15,
+                      height: 15,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                   ),
-                IconButton(
-                  tooltip: l10n.tooltipRefreshStatus,
-                  onPressed: controller.busy ? null : controller.refreshAll,
-                  icon: const Icon(Icons.refresh, size: 19),
-                ),
-                const SizedBox(width: 4),
-                OutlinedButton.icon(
-                  onPressed: controller.busy ? null : controller.syncAll,
+                FilledButton.icon(
+                  key: const Key('sync_group_button'),
+                  onPressed:
+                      (!running || controller.busy) ? null : controller.syncSelectedGroup,
                   icon: const Icon(Icons.sync, size: 16),
-                  label: Text(l10n.actionSyncAll),
-                ),
-                const SizedBox(width: 6),
-                IconButton(
-                  tooltip: l10n.tooltipLockUi,
-                  onPressed: controller.lock,
-                  icon: const Icon(Icons.lock_outline, size: 19),
+                  label: Text(l10n.actionSyncNow),
                 ),
               ],
             ),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
+            padding: const EdgeInsets.symmetric(horizontal: 24),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
@@ -313,17 +810,17 @@ final class _DesktopCommandHeader extends StatelessWidget {
                   final active = idx == selectedTabIndex;
                   final badge = idx == 1 && conflictCount > 0 ? conflictCount : null;
                   return Padding(
-                    padding: const EdgeInsets.only(right: 6),
+                    padding: const EdgeInsets.only(right: 8),
                     child: InkWell(
                       onTap: () => onSelectTab(idx),
                       borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                         decoration: BoxDecoration(
                           border: Border(
                             bottom: BorderSide(
-                              color: active ? AppPalette.cobalt : Colors.transparent,
-                              width: 2.5,
+                              color: active ? AppPalette.accent : Colors.transparent,
+                              width: 2,
                             ),
                           ),
                         ),
@@ -333,15 +830,15 @@ final class _DesktopCommandHeader extends StatelessWidget {
                             Icon(
                               active ? tab.activeIcon : tab.icon,
                               size: 16,
-                              color: active ? AppPalette.cobalt : AppPalette.muted,
+                              color: active ? AppPalette.accent : AppPalette.muted,
                             ),
-                            const SizedBox(width: 7),
+                            const SizedBox(width: 6),
                             Text(
                               tab.label,
                               style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                                color: active ? AppPalette.cobaltDark : AppPalette.muted,
+                                color: active ? AppPalette.ink : AppPalette.muted,
                               ),
                             ),
                             if (badge != null) ...[
@@ -377,222 +874,39 @@ final class _DesktopCommandHeader extends StatelessWidget {
   }
 }
 
-final class _GroupRail extends StatelessWidget {
-  final AppController controller;
-  final VoidCallback onCreateGroup;
-  final VoidCallback onJoinGroup;
-  final VoidCallback? onSelected;
+final class _SettingsHeader extends StatelessWidget {
+  final bool hasGroup;
+  final VoidCallback onBackToGroup;
 
-  const _GroupRail({
-    required this.controller,
-    required this.onCreateGroup,
-    required this.onJoinGroup,
-    this.onSelected,
-  });
+  const _SettingsHeader({required this.hasGroup, required this.onBackToGroup});
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final groups = controller.groups;
-    final displayName = controller.nodeStatus?['displayName'] as String?;
-
     return Container(
-      color: AppPalette.rail,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.fromLTRB(28, 18, 24, 16),
+      decoration: const BoxDecoration(
+        color: AppPalette.canvas,
+        border: Border(bottom: BorderSide(color: AppPalette.line)),
+      ),
+      child: Row(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
-            child: Row(
-              children: [
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: AppPalette.cobalt,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Icon(Icons.sync_alt, size: 17, color: Colors.white),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l10n.appTitle,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: AppPalette.railInk,
-                          letterSpacing: -0.2,
-                        ),
-                      ),
-                      if (displayName != null && displayName.isNotEmpty)
-                        Text(
-                          displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11.5, color: AppPalette.railMuted),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(color: AppPalette.railBorder, height: 1),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
-            child: Text(
-              l10n.sidebarGroupsTitle(groups.length),
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: AppPalette.railMuted,
-              ),
-            ),
-          ),
           Expanded(
-            child: groups.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Text(
-                        l10n.sidebarEmptyHint,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: AppPalette.railMuted,
-                          height: 1.5,
-                        ),
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    itemCount: groups.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 4),
-                    itemBuilder: (_, index) {
-                      final g = groups[index];
-                      final selected = g.id == controller.selectedGroupId;
-                      return Material(
-                        color: selected ? AppPalette.railActive : Colors.transparent,
-                        borderRadius: BorderRadius.circular(6),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(6),
-                          hoverColor: AppPalette.railHover,
-                          onTap: () {
-                            controller.selectGroup(g.id);
-                            onSelected?.call();
-                          },
-                          child: Container(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(6),
-                              border: selected
-                                  ? Border.all(color: const Color(0xFF3E78A3))
-                                  : null,
-                            ),
-                            padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 3,
-                                  height: 28,
-                                  decoration: BoxDecoration(
-                                    color: selected
-                                        ? const Color(0xFF6BB2DF)
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(2),
-                                  ),
-                                ),
-                                const SizedBox(width: 9),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        g.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight:
-                                              selected ? FontWeight.w600 : FontWeight.w500,
-                                          color: AppPalette.railInk,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Row(
-                                        children: [
-                                          Container(
-                                            width: 6,
-                                            height: 6,
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              color: g.enabled
-                                                  ? const Color(0xFF39A67A)
-                                                  : AppPalette.railMuted,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Text(
-                                            g.id,
-                                            style: AppTypography.mono(
-                                              size: 11.5,
-                                              color: AppPalette.railMuted,
-                                            ),
-                                          ),
-                                          if (!g.enabled) ...[
-                                            const SizedBox(width: 6),
-                                            Text(
-                                              l10n.statusDisabled,
-                                              style: const TextStyle(
-                                                fontSize: 11,
-                                                color: AppPalette.railMuted,
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-          const Divider(color: AppPalette.railBorder, height: 1),
-          Padding(
-            padding: const EdgeInsets.all(14),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                FilledButton.icon(
-                  key: const Key('create_group_button'),
-                  onPressed: controller.busy ? null : onCreateGroup,
-                  icon: const Icon(Icons.add, size: 17),
-                  label: Text(l10n.actionCreateGroup),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  key: const Key('join_group_button'),
-                  onPressed: controller.busy ? null : onJoinGroup,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppPalette.railInk,
-                    side: const BorderSide(color: AppPalette.railBorder),
-                    backgroundColor: AppPalette.railHover.withValues(alpha: 0.45),
-                  ),
-                  icon: const Icon(Icons.group_add_outlined, size: 17),
-                  label: Text(l10n.actionJoinGroup),
-                ),
+                Text(l10n.tabSettings, style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 2),
+                Text(l10n.settingsSubtitle, style: Theme.of(context).textTheme.bodySmall),
               ],
             ),
           ),
+          if (hasGroup)
+            OutlinedButton.icon(
+              onPressed: onBackToGroup,
+              icon: const Icon(Icons.arrow_back, size: 15),
+              label: Text(l10n.tooltipBackToGroup),
+            ),
         ],
       ),
     );
@@ -679,6 +993,64 @@ final class _GroupFormDialogState extends State<_GroupFormDialog> {
             (id: _idCtrl.text, name: _nameCtrl.text, root: _rootCtrl.text),
           ),
           child: Text(widget.isJoin ? l10n.actionJoinGroupSubmit : l10n.actionCreateGroupSubmit),
+        ),
+      ],
+    );
+  }
+}
+
+final class _SingleTextDialog extends StatefulWidget {
+  final String title;
+  final String label;
+  final String initialValue;
+  final String confirmText;
+  final bool mono;
+
+  const _SingleTextDialog({
+    required this.title,
+    required this.label,
+    required this.initialValue,
+    required this.confirmText,
+    this.mono = false,
+  });
+
+  @override
+  State<_SingleTextDialog> createState() => _SingleTextDialogState();
+}
+
+final class _SingleTextDialogState extends State<_SingleTextDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return AlertDialog(
+      title: Text(widget.title),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 340),
+        child: TextField(
+          controller: _ctrl,
+          style: widget.mono ? AppTypography.mono(size: 13) : null,
+          decoration: InputDecoration(labelText: widget.label),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.actionCancel)),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _ctrl.text),
+          child: Text(widget.confirmText),
         ),
       ],
     );

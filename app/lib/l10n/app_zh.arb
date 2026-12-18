@@ -1,17 +1,7 @@
 {
   "@@locale": "zh",
   "appTitle": "ItemSync",
-  "brandSubtitleCompact": "局域网双向同步",
-  "brandHeroTitle": "无中心局域网双向同步",
-  "brandHeroDescription": "文件直接在你的 Windows 与 Android 设备之间流动，不经过第三方云端，每次变更保留可追溯的内容寻址快照。",
-  "brandSpecTrustTitle": "成对互信与指纹固定",
-  "brandSpecTrustDetail": "同组可见不等于自动同步，须由两端分别确认信任",
-  "brandSpecHistoryTitle": "文件级 CAS 版本历史",
-  "brandSpecHistoryDetail": "冲突自动保留副本，误覆盖可随时恢复历史快照",
-  "brandTagline": "LOCAL-FIRST PEER WORKBENCH",
 
-  "lockBadgeSetup": "首次初始化",
-  "lockBadgeLocked": "管理界面已锁定",
   "lockHeadingSetup": "设置本机密码",
   "lockHeadingUnlock": "解锁 ItemSync",
   "lockSubtitleSetup": "首次启动请设置本机管理密码",
@@ -23,11 +13,11 @@
   "lockHidePasswordTooltip": "隐藏密码",
   "lockSubmitSetup": "保存密码并进入",
   "lockSubmitUnlock": "解锁控制台",
-  "lockSecurityNote": "本机密码仅保护管理界面操作，不中断后台已建立的局域网同步，也不会加密同步目录中的原始文件。",
+  "lockSecurityNote": "仅锁定管理界面，不停止后台同步",
   "lockValidationEmpty": "请输入初始密码",
   "lockValidationMismatch": "两次输入的密码不一致",
 
-  "tabOverviewDevices": "概览与设备",
+  "tabOverviewDevices": "设备与信任",
   "tabConflicts": "冲突处理",
   "tabHistory": "版本历史",
   "tabRules": "同步规则",
@@ -58,6 +48,10 @@
   "statusDisabled": "已停用",
   "actionCreateGroup": "新建同步组",
   "actionJoinGroup": "加入已有组",
+  "tooltipGroupActions": "同步组操作",
+  "tooltipBackToGroup": "返回同步组",
+  "sidebarGlobalSection": "本机",
+  "settingsSubtitle": "以下配置属于当前设备，与具体同步组无关。",
 
   "dialogJoinGroupTitle": "加入已有同步组",
   "dialogCreateGroupTitle": "新建同步组",
@@ -189,7 +183,7 @@
 
   "historySelectGroupHint": "请先选择或创建一个同步组以查看文件版本历史。",
   "historyEmptyTitle": "暂无已索引的文件版本",
-  "historyEmptyDesc": "回到「概览与设备」点击“立即同步”扫描本地根目录后，文件快照会自动记录到 CAS 版本库。",
+  "historyEmptyDesc": "在「设备与信任」页点击“立即同步”扫描本地根目录后，文件快照会自动记录到 CAS 版本库。",
   "historyTrackedFiles": "已追踪文件 ({count})",
   "@historyTrackedFiles": {
     "placeholders": {

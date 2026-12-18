@@ -104,66 +104,6 @@ abstract class AppLocalizations {
   /// **'ItemSync'**
   String get appTitle;
 
-  /// No description provided for @brandSubtitleCompact.
-  ///
-  /// In zh, this message translates to:
-  /// **'局域网双向同步'**
-  String get brandSubtitleCompact;
-
-  /// No description provided for @brandHeroTitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'无中心局域网双向同步'**
-  String get brandHeroTitle;
-
-  /// No description provided for @brandHeroDescription.
-  ///
-  /// In zh, this message translates to:
-  /// **'文件直接在你的 Windows 与 Android 设备之间流动，不经过第三方云端，每次变更保留可追溯的内容寻址快照。'**
-  String get brandHeroDescription;
-
-  /// No description provided for @brandSpecTrustTitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'成对互信与指纹固定'**
-  String get brandSpecTrustTitle;
-
-  /// No description provided for @brandSpecTrustDetail.
-  ///
-  /// In zh, this message translates to:
-  /// **'同组可见不等于自动同步，须由两端分别确认信任'**
-  String get brandSpecTrustDetail;
-
-  /// No description provided for @brandSpecHistoryTitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'文件级 CAS 版本历史'**
-  String get brandSpecHistoryTitle;
-
-  /// No description provided for @brandSpecHistoryDetail.
-  ///
-  /// In zh, this message translates to:
-  /// **'冲突自动保留副本，误覆盖可随时恢复历史快照'**
-  String get brandSpecHistoryDetail;
-
-  /// No description provided for @brandTagline.
-  ///
-  /// In zh, this message translates to:
-  /// **'LOCAL-FIRST PEER WORKBENCH'**
-  String get brandTagline;
-
-  /// No description provided for @lockBadgeSetup.
-  ///
-  /// In zh, this message translates to:
-  /// **'首次初始化'**
-  String get lockBadgeSetup;
-
-  /// No description provided for @lockBadgeLocked.
-  ///
-  /// In zh, this message translates to:
-  /// **'管理界面已锁定'**
-  String get lockBadgeLocked;
-
   /// No description provided for @lockHeadingSetup.
   ///
   /// In zh, this message translates to:
@@ -233,7 +173,7 @@ abstract class AppLocalizations {
   /// No description provided for @lockSecurityNote.
   ///
   /// In zh, this message translates to:
-  /// **'本机密码仅保护管理界面操作，不中断后台已建立的局域网同步，也不会加密同步目录中的原始文件。'**
+  /// **'仅锁定管理界面，不停止后台同步'**
   String get lockSecurityNote;
 
   /// No description provided for @lockValidationEmpty.
@@ -251,7 +191,7 @@ abstract class AppLocalizations {
   /// No description provided for @tabOverviewDevices.
   ///
   /// In zh, this message translates to:
-  /// **'概览与设备'**
+  /// **'设备与信任'**
   String get tabOverviewDevices;
 
   /// No description provided for @tabConflicts.
@@ -361,6 +301,30 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'加入已有组'**
   String get actionJoinGroup;
+
+  /// No description provided for @tooltipGroupActions.
+  ///
+  /// In zh, this message translates to:
+  /// **'同步组操作'**
+  String get tooltipGroupActions;
+
+  /// No description provided for @tooltipBackToGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'返回同步组'**
+  String get tooltipBackToGroup;
+
+  /// No description provided for @sidebarGlobalSection.
+  ///
+  /// In zh, this message translates to:
+  /// **'本机'**
+  String get sidebarGlobalSection;
+
+  /// No description provided for @settingsSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'以下配置属于当前设备，与具体同步组无关。'**
+  String get settingsSubtitle;
 
   /// No description provided for @dialogJoinGroupTitle.
   ///
@@ -822,7 +786,7 @@ abstract class AppLocalizations {
   /// No description provided for @historyEmptyDesc.
   ///
   /// In zh, this message translates to:
-  /// **'回到「概览与设备」点击“立即同步”扫描本地根目录后，文件快照会自动记录到 CAS 版本库。'**
+  /// **'在「设备与信任」页点击“立即同步”扫描本地根目录后，文件快照会自动记录到 CAS 版本库。'**
   String get historyEmptyDesc;
 
   /// No description provided for @historyTrackedFiles.

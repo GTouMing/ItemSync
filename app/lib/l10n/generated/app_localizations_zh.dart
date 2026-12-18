@@ -12,37 +12,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appTitle => 'ItemSync';
 
   @override
-  String get brandSubtitleCompact => '局域网双向同步';
-
-  @override
-  String get brandHeroTitle => '无中心局域网双向同步';
-
-  @override
-  String get brandHeroDescription =>
-      '文件直接在你的 Windows 与 Android 设备之间流动，不经过第三方云端，每次变更保留可追溯的内容寻址快照。';
-
-  @override
-  String get brandSpecTrustTitle => '成对互信与指纹固定';
-
-  @override
-  String get brandSpecTrustDetail => '同组可见不等于自动同步，须由两端分别确认信任';
-
-  @override
-  String get brandSpecHistoryTitle => '文件级 CAS 版本历史';
-
-  @override
-  String get brandSpecHistoryDetail => '冲突自动保留副本，误覆盖可随时恢复历史快照';
-
-  @override
-  String get brandTagline => 'LOCAL-FIRST PEER WORKBENCH';
-
-  @override
-  String get lockBadgeSetup => '首次初始化';
-
-  @override
-  String get lockBadgeLocked => '管理界面已锁定';
-
-  @override
   String get lockHeadingSetup => '设置本机密码';
 
   @override
@@ -76,8 +45,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get lockSubmitUnlock => '解锁控制台';
 
   @override
-  String get lockSecurityNote =>
-      '本机密码仅保护管理界面操作，不中断后台已建立的局域网同步，也不会加密同步目录中的原始文件。';
+  String get lockSecurityNote => '仅锁定管理界面，不停止后台同步';
 
   @override
   String get lockValidationEmpty => '请输入初始密码';
@@ -86,7 +54,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get lockValidationMismatch => '两次输入的密码不一致';
 
   @override
-  String get tabOverviewDevices => '概览与设备';
+  String get tabOverviewDevices => '设备与信任';
 
   @override
   String get tabConflicts => '冲突处理';
@@ -145,6 +113,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get actionJoinGroup => '加入已有组';
+
+  @override
+  String get tooltipGroupActions => '同步组操作';
+
+  @override
+  String get tooltipBackToGroup => '返回同步组';
+
+  @override
+  String get sidebarGlobalSection => '本机';
+
+  @override
+  String get settingsSubtitle => '以下配置属于当前设备，与具体同步组无关。';
 
   @override
   String get dialogJoinGroupTitle => '加入已有同步组';
@@ -398,7 +378,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get historyEmptyDesc =>
-      '回到「概览与设备」点击“立即同步”扫描本地根目录后，文件快照会自动记录到 CAS 版本库。';
+      '在「设备与信任」页点击“立即同步”扫描本地根目录后，文件快照会自动记录到 CAS 版本库。';
 
   @override
   String historyTrackedFiles(int count) {

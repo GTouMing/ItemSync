@@ -12,39 +12,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appTitle => 'ItemSync';
 
   @override
-  String get brandSubtitleCompact => 'LAN Two-Way Sync';
-
-  @override
-  String get brandHeroTitle => 'Serverless LAN Two-Way Sync';
-
-  @override
-  String get brandHeroDescription =>
-      'Files move directly between your Windows and Android devices with no cloud intermediary, keeping verifiable content-addressed snapshots of every change.';
-
-  @override
-  String get brandSpecTrustTitle => 'Pairwise Trust & Pinning';
-
-  @override
-  String get brandSpecTrustDetail =>
-      'Being in the same group never starts sync until both peers confirm trust';
-
-  @override
-  String get brandSpecHistoryTitle => 'File-Level CAS Version History';
-
-  @override
-  String get brandSpecHistoryDetail =>
-      'Conflicts preserve local copies and any previous snapshot can be restored';
-
-  @override
-  String get brandTagline => 'LOCAL-FIRST PEER WORKBENCH';
-
-  @override
-  String get lockBadgeSetup => 'Initial Setup';
-
-  @override
-  String get lockBadgeLocked => 'Console Locked';
-
-  @override
   String get lockHeadingSetup => 'Set Local Password';
 
   @override
@@ -81,7 +48,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get lockSecurityNote =>
-      'The local password only protects management UI actions. It does not stop background LAN sync or encrypt files inside your sync folders.';
+      'Locks this UI only; background sync keeps running.';
 
   @override
   String get lockValidationEmpty => 'Please enter an initial password';
@@ -90,7 +57,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lockValidationMismatch => 'Passwords do not match';
 
   @override
-  String get tabOverviewDevices => 'Overview';
+  String get tabOverviewDevices => 'Peers';
 
   @override
   String get tabConflicts => 'Conflicts';
@@ -146,10 +113,23 @@ class AppLocalizationsEn extends AppLocalizations {
   String get statusDisabled => 'Disabled';
 
   @override
-  String get actionCreateGroup => 'New Sync Group';
+  String get actionCreateGroup => 'New Group';
 
   @override
-  String get actionJoinGroup => 'Join Existing Group';
+  String get actionJoinGroup => 'Join Group';
+
+  @override
+  String get tooltipGroupActions => 'Group actions';
+
+  @override
+  String get tooltipBackToGroup => 'Back to group';
+
+  @override
+  String get sidebarGlobalSection => 'Device';
+
+  @override
+  String get settingsSubtitle =>
+      'Applies to this device across all sync groups.';
 
   @override
   String get dialogJoinGroupTitle => 'Join Existing Sync Group';
@@ -412,7 +392,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get historyEmptyDesc =>
-      'Go to Overview and run Sync Now to scan your sync root and populate the CAS version store.';
+      'Run Sync Now in the Peers tab to scan your sync root and record snapshots in the CAS store.';
 
   @override
   String historyTrackedFiles(int count) {
