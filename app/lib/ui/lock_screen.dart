@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_controller.dart';
+import '../state/locale_preference.dart';
 import 'design_tokens.dart';
+
+enum _LocalLockError { empty, mismatch }
 
 /// 本机密码初始化与解锁界面：
 /// 宽屏采用左侧深石板节点铭牌 + 右侧清晰解锁表单的不对称双栏；窄屏收拢为紧凑顶栏 + 表单。
@@ -18,7 +22,7 @@ final class _LockScreenState extends State<LockScreen> {
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
   bool _obscurePassword = true;
-  String? _localValidationError;
+  _LocalLockError? _localValidationError;
 
   @override
   void dispose() {
@@ -31,11 +35,11 @@ final class _LockScreenState extends State<LockScreen> {
     final pwd = _passwordController.text;
     if (widget.controller.needsSetup) {
       if (pwd.isEmpty) {
-        setState(() => _localValidationError = '请输入初始密码');
+        setState(() => _localValidationError = _LocalLockError.empty);
         return;
       }
       if (pwd != _confirmController.text) {
-        setState(() => _localValidationError = '两次输入的密码不一致');
+        setState(() => _localValidationError = _LocalLockError.mismatch);
         return;
       }
       setState(() => _localValidationError = null);
@@ -59,14 +63,27 @@ final class _LockScreenState extends State<LockScreen> {
                 const Expanded(flex: 5, child: _NodeNameplatePanel()),
                 Expanded(
                   flex: 6,
-                  child: Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 32),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 400),
-                        child: _buildForm(context),
+                  child: Column(
+                    children: [
+                      Align(
+                        alignment: Alignment.topRight,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 20, 0),
+                          child: _LanguageMenuButton(controller: widget.controller),
+                        ),
                       ),
-                    ),
+                      Expanded(
+                        child: Center(
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 20),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 400),
+                              child: _buildForm(context),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -75,7 +92,7 @@ final class _LockScreenState extends State<LockScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const _CompactNameplateBar(),
+                  _CompactNameplateBar(controller: widget.controller),
                   Expanded(
                     child: Center(
                       child: SingleChildScrollView(
@@ -97,9 +114,16 @@ final class _LockScreenState extends State<LockScreen> {
   }
 
   Widget _buildForm(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final ctrl = widget.controller;
     final isSetup = ctrl.needsSetup;
-    final errorText = _localValidationError ?? ctrl.errorMessage;
+    final errorText = switch (_localValidationError) {
+      _LocalLockError.empty => l10n.lockValidationEmpty,
+      _LocalLockError.mismatch => l10n.lockValidationMismatch,
+      null => ctrl.feedback != null && ctrl.feedback!.isError
+          ? ctrl.feedback!.resolve(l10n)
+          : null,
+    };
     final theme = Theme.of(context);
 
     return Column(
@@ -109,7 +133,7 @@ final class _LockScreenState extends State<LockScreen> {
         Row(
           children: [
             StatusPill(
-              label: isSetup ? '首次初始化' : '管理界面已锁定',
+              label: isSetup ? l10n.lockBadgeSetup : l10n.lockBadgeLocked,
               foreground: isSetup ? AppPalette.cobalt : AppPalette.amber,
               background: isSetup ? AppPalette.cobaltSoft : AppPalette.amberSoft,
               showDot: true,
@@ -118,12 +142,12 @@ final class _LockScreenState extends State<LockScreen> {
         ),
         const SizedBox(height: 16),
         Text(
-          isSetup ? '设置本机密码' : '解锁 ItemSync',
+          isSetup ? l10n.lockHeadingSetup : l10n.lockHeadingUnlock,
           style: theme.textTheme.headlineSmall,
         ),
         const SizedBox(height: 8),
         Text(
-          isSetup ? '首次启动请设置本机管理密码' : '输入本机管理密码以解锁同步控制台',
+          isSetup ? l10n.lockSubtitleSetup : l10n.lockSubtitleUnlock,
           style: theme.textTheme.bodyMedium?.copyWith(color: AppPalette.muted),
         ),
         const SizedBox(height: 24),
@@ -133,9 +157,11 @@ final class _LockScreenState extends State<LockScreen> {
           obscureText: _obscurePassword,
           autofocus: true,
           decoration: InputDecoration(
-            labelText: isSetup ? '本机管理密码' : '本机密码',
+            labelText: isSetup ? l10n.lockFieldSetupLabel : l10n.lockFieldUnlockLabel,
             suffixIcon: IconButton(
-              tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
+              tooltip: _obscurePassword
+                  ? l10n.lockShowPasswordTooltip
+                  : l10n.lockHidePasswordTooltip,
               onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
               icon: Icon(
                 _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
@@ -152,8 +178,8 @@ final class _LockScreenState extends State<LockScreen> {
             key: const Key('lock_confirm_field'),
             controller: _confirmController,
             obscureText: _obscurePassword,
-            decoration: const InputDecoration(
-              labelText: '确认本机密码',
+            decoration: InputDecoration(
+              labelText: l10n.lockFieldConfirmLabel,
             ),
             onSubmitted: (_) => _submit(),
           ),
@@ -193,15 +219,59 @@ final class _LockScreenState extends State<LockScreen> {
                     width: 18,
                     child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                   )
-                : Text(isSetup ? '保存密码并进入' : '解锁控制台'),
+                : Text(isSetup ? l10n.lockSubmitSetup : l10n.lockSubmitUnlock),
           ),
         ),
         const SizedBox(height: 18),
         Text(
-          '本机密码仅保护管理界面操作，不中断后台已建立的局域网同步，也不会加密同步目录中的原始文件。',
+          l10n.lockSecurityNote,
           style: theme.textTheme.bodySmall,
         ),
       ],
+    );
+  }
+}
+
+final class _LanguageMenuButton extends StatelessWidget {
+  final AppController controller;
+  final bool dark;
+
+  const _LanguageMenuButton({required this.controller, this.dark = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final currentLabel = switch (controller.language) {
+      AppLanguage.system => l10n.langSystem,
+      AppLanguage.zh => l10n.langZh,
+      AppLanguage.en => l10n.langEn,
+    };
+    final fg = dark ? AppPalette.railInk : AppPalette.muted;
+
+    return PopupMenuButton<AppLanguage>(
+      key: const Key('lock_language_button'),
+      tooltip: l10n.settingsLanguageLabel,
+      initialValue: controller.language,
+      onSelected: controller.setLanguage,
+      itemBuilder: (_) => [
+        PopupMenuItem(value: AppLanguage.system, child: Text(l10n.langSystem)),
+        PopupMenuItem(value: AppLanguage.zh, child: Text(l10n.langZh)),
+        PopupMenuItem(value: AppLanguage.en, child: Text(l10n.langEn)),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.translate, size: 16, color: fg),
+            const SizedBox(width: 6),
+            Text(
+              currentLabel,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: fg),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -210,118 +280,123 @@ final class _NodeNameplatePanel extends StatelessWidget {
   const _NodeNameplatePanel();
 
   @override
-  Widget build(BuildContext context) => Container(
-        color: AppPalette.rail,
-        padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 36),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: AppPalette.cobalt,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Icon(Icons.sync_alt, size: 18, color: Colors.white),
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return Container(
+      color: AppPalette.rail,
+      padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 36),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: AppPalette.cobalt,
+                  borderRadius: BorderRadius.circular(6),
                 ),
-                const SizedBox(width: 12),
-                const Text(
-                  'ItemSync',
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w600,
-                    color: AppPalette.railInk,
-                    letterSpacing: -0.2,
-                  ),
+                child: const Icon(Icons.sync_alt, size: 18, color: Colors.white),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                l10n.appTitle,
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w600,
+                  color: AppPalette.railInk,
+                  letterSpacing: -0.2,
                 ),
-              ],
-            ),
-            const Spacer(),
-            const SizedBox(
-              height: 136,
-              width: double.infinity,
-              child: CustomPaint(painter: _LanTopologyPainter()),
-            ),
-            const SizedBox(height: 28),
-            const Text(
-              '无中心局域网双向同步',
-              style: TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.w600,
-                color: AppPalette.railInk,
-                height: 1.3,
-                letterSpacing: -0.3,
               ),
+            ],
+          ),
+          const Spacer(),
+          const SizedBox(
+            height: 136,
+            width: double.infinity,
+            child: CustomPaint(painter: _LanTopologyPainter()),
+          ),
+          const SizedBox(height: 28),
+          Text(
+            l10n.brandHeroTitle,
+            style: const TextStyle(
+              fontSize: 24,
+              fontWeight: FontWeight.w600,
+              color: AppPalette.railInk,
+              height: 1.3,
+              letterSpacing: -0.3,
             ),
-            const SizedBox(height: 12),
-            const Text(
-              '文件直接在你的 Windows 与 Android 设备之间流动，不经过第三方云端，每次变更保留可追溯的内容寻址快照。',
-              style: TextStyle(
-                fontSize: 14,
-                color: AppPalette.railMuted,
-                height: 1.6,
-              ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            l10n.brandHeroDescription,
+            style: const TextStyle(
+              fontSize: 14,
+              color: AppPalette.railMuted,
+              height: 1.6,
             ),
-            const SizedBox(height: 28),
-            const _SpecBullet(
-              icon: Icons.verified_user_outlined,
-              title: '成对互信与指纹固定',
-              detail: '同组可见不等于自动同步，须由两端分别确认信任',
-            ),
-            const SizedBox(height: 14),
-            const _SpecBullet(
-              icon: Icons.history,
-              title: '文件级 CAS 版本历史',
-              detail: '冲突自动保留副本，误覆盖可随时恢复历史快照',
-            ),
-            const Spacer(),
-            Text(
-              'LOCAL-FIRST PEER WORKBENCH',
-              style: AppTypography.mono(size: 11, color: AppPalette.railMuted),
-            ),
-          ],
-        ),
-      );
+          ),
+          const SizedBox(height: 28),
+          _SpecBullet(
+            icon: Icons.verified_user_outlined,
+            title: l10n.brandSpecTrustTitle,
+            detail: l10n.brandSpecTrustDetail,
+          ),
+          const SizedBox(height: 14),
+          _SpecBullet(
+            icon: Icons.history,
+            title: l10n.brandSpecHistoryTitle,
+            detail: l10n.brandSpecHistoryDetail,
+          ),
+          const Spacer(),
+          Text(
+            l10n.brandTagline,
+            style: AppTypography.mono(size: 11, color: AppPalette.railMuted),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 final class _CompactNameplateBar extends StatelessWidget {
-  const _CompactNameplateBar();
+  final AppController controller;
+
+  const _CompactNameplateBar({required this.controller});
 
   @override
-  Widget build(BuildContext context) => Container(
-        color: AppPalette.rail,
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        child: Row(
-          children: [
-            Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                color: AppPalette.cobalt,
-                borderRadius: BorderRadius.circular(5),
-              ),
-              child: const Icon(Icons.sync_alt, size: 16, color: Colors.white),
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return Container(
+      color: AppPalette.rail,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: AppPalette.cobalt,
+              borderRadius: BorderRadius.circular(5),
             ),
-            const SizedBox(width: 10),
-            const Text(
-              'ItemSync',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w600,
-                color: AppPalette.railInk,
-              ),
+            child: const Icon(Icons.sync_alt, size: 16, color: Colors.white),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            l10n.appTitle,
+            style: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              color: AppPalette.railInk,
             ),
-            const Spacer(),
-            Text(
-              '局域网双向同步',
-              style: AppTypography.mono(size: 11.5, color: AppPalette.railMuted),
-            ),
-          ],
-        ),
-      );
+          ),
+          const Spacer(),
+          _LanguageMenuButton(controller: controller, dark: true),
+        ],
+      ),
+    );
+  }
 }
 
 final class _SpecBullet extends StatelessWidget {
@@ -378,7 +453,6 @@ final class _LanTopologyPainter extends CustomPainter {
       ..color = AppPalette.railBorder.withValues(alpha: 0.7)
       ..strokeWidth = 1;
 
-    // 轻量定位十字基准线
     final midY = size.height * 0.5;
     canvas.drawLine(Offset(0, midY), Offset(size.width, midY), gridPaint);
 
@@ -386,7 +460,6 @@ final class _LanTopologyPainter extends CustomPainter {
     final rightCenter = Offset(size.width * 0.84, midY);
     final bridgeCenter = Offset(size.width * 0.5, midY);
 
-    // 双向传输轨道（上行/下行分离细线）
     final trackPaint = Paint()
       ..color = const Color(0xFF4D94C4)
       ..strokeWidth = 1.6
@@ -402,7 +475,6 @@ final class _LanTopologyPainter extends CustomPainter {
       trackPaint..color = const Color(0xFF39A67A),
     );
 
-    // 节点外框
     final nodeFill = Paint()..color = AppPalette.railActive;
     final nodeStroke = Paint()
       ..color = const Color(0xFF6BB2DF)
@@ -419,7 +491,6 @@ final class _LanTopologyPainter extends CustomPainter {
       canvas.drawCircle(center, 5, Paint()..color = const Color(0xFF6BB2DF));
     }
 
-    // 中央互信校验菱形印记
     final diamond = Path()
       ..moveTo(bridgeCenter.dx, bridgeCenter.dy - 16)
       ..lineTo(bridgeCenter.dx + 16, bridgeCenter.dy)

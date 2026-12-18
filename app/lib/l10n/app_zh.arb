@@ -1,0 +1,341 @@
+{
+  "@@locale": "zh",
+  "appTitle": "ItemSync",
+  "brandSubtitleCompact": "局域网双向同步",
+  "brandHeroTitle": "无中心局域网双向同步",
+  "brandHeroDescription": "文件直接在你的 Windows 与 Android 设备之间流动，不经过第三方云端，每次变更保留可追溯的内容寻址快照。",
+  "brandSpecTrustTitle": "成对互信与指纹固定",
+  "brandSpecTrustDetail": "同组可见不等于自动同步，须由两端分别确认信任",
+  "brandSpecHistoryTitle": "文件级 CAS 版本历史",
+  "brandSpecHistoryDetail": "冲突自动保留副本，误覆盖可随时恢复历史快照",
+  "brandTagline": "LOCAL-FIRST PEER WORKBENCH",
+
+  "lockBadgeSetup": "首次初始化",
+  "lockBadgeLocked": "管理界面已锁定",
+  "lockHeadingSetup": "设置本机密码",
+  "lockHeadingUnlock": "解锁 ItemSync",
+  "lockSubtitleSetup": "首次启动请设置本机管理密码",
+  "lockSubtitleUnlock": "输入本机管理密码以解锁同步控制台",
+  "lockFieldSetupLabel": "本机管理密码",
+  "lockFieldUnlockLabel": "本机密码",
+  "lockFieldConfirmLabel": "确认本机密码",
+  "lockShowPasswordTooltip": "显示密码",
+  "lockHidePasswordTooltip": "隐藏密码",
+  "lockSubmitSetup": "保存密码并进入",
+  "lockSubmitUnlock": "解锁控制台",
+  "lockSecurityNote": "本机密码仅保护管理界面操作，不中断后台已建立的局域网同步，也不会加密同步目录中的原始文件。",
+  "lockValidationEmpty": "请输入初始密码",
+  "lockValidationMismatch": "两次输入的密码不一致",
+
+  "tabOverviewDevices": "概览与设备",
+  "tabConflicts": "冲突处理",
+  "tabHistory": "版本历史",
+  "tabRules": "同步规则",
+  "tabSettings": "本机设置",
+
+  "headerWorkbench": "工作台",
+  "tooltipCopyGroupId": "点击复制同步组 ID",
+  "snackbarGroupIdCopied": "已复制同步组 ID：{groupId}",
+  "@snackbarGroupIdCopied": {
+    "placeholders": {
+      "groupId": { "type": "String" }
+    }
+  },
+  "tooltipRefreshStatus": "刷新状态",
+  "actionSyncAll": "同步全部",
+  "tooltipLockUi": "锁定界面",
+  "actionClose": "关闭",
+  "actionCancel": "取消",
+
+  "sidebarGroupsTitle": "同步组 ({count}/5)",
+  "@sidebarGroupsTitle": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "sidebarEmptyHint": "暂无同步组\n可在下方新建或加入已有同步组",
+  "statusRunning": "运行中",
+  "statusDisabled": "已停用",
+  "actionCreateGroup": "新建同步组",
+  "actionJoinGroup": "加入已有组",
+
+  "dialogJoinGroupTitle": "加入已有同步组",
+  "dialogCreateGroupTitle": "新建同步组",
+  "dialogJoinGroupDesc": "输入另一台设备显示的 8 位组 ID，并指定本机存放文件的同步根目录。",
+  "dialogCreateGroupDesc": "新建组将生成 8 位组 ID；同组其他设备输入该 ID 并建立双向信任即可同步。",
+  "fieldGroupIdLabel": "8 位同步组 ID",
+  "fieldGroupIdHint": "例如 abcd1234",
+  "fieldGroupNameLabel": "同步组名称",
+  "fieldGroupNameHint": "例如 课程设计资料",
+  "fieldGroupRootLabel": "本地同步根目录路径",
+  "fieldGroupRootHint": "例如 D:\\Sync\\Project",
+  "actionJoinGroupSubmit": "加入同步组",
+  "actionCreateGroupSubmit": "创建同步组",
+
+  "labelSyncRoot": "同步根目录",
+  "actionSyncNow": "立即同步",
+  "telemetryRunState": "运行状态",
+  "telemetryListening": "正在监听",
+  "telemetryDisabled": "已停用",
+  "telemetrySyncPort": "同步端口",
+  "telemetryNotListening": "未监听",
+  "telemetryOpenConflicts": "未处理冲突",
+  "telemetryConflictsCount": "{count} 项",
+  "@telemetryConflictsCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "telemetryKnownDevices": "局域网已知设备",
+  "telemetryDevicesCount": "{count} 台",
+  "@telemetryDevicesCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "telemetryLastSync": "最近同步计数",
+  "telemetryLastSyncValue": "拉取 {pulled} / 删除 {deleted} / 冲突 {conflicts} / 待推 {pendingPush}",
+  "@telemetryLastSyncValue": {
+    "placeholders": {
+      "pulled": { "type": "int" },
+      "deleted": { "type": "int" },
+      "conflicts": { "type": "int" },
+      "pendingPush": { "type": "int" }
+    }
+  },
+  "trustWarningBanner": "检测到同组局域网在线设备，但当前尚未信任任何设备。请在下方成对信任列表中核对设备 ID 后开启信任。",
+  "lastErrorBanner": "最近同步错误：{error}",
+  "@lastErrorBanner": {
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+
+  "actionRename": "重命名",
+  "actionChangeRoot": "更换目录",
+  "actionDisableGroup": "停用同步组",
+  "actionEnableGroup": "启用同步组",
+  "actionDeleteGroup": "移除同步组",
+
+  "dialogRenameTitle": "重命名同步组",
+  "actionSaveName": "保存名称",
+  "dialogChangeRootTitle": "更换同步根目录",
+  "fieldNewRootLabel": "新同步目录路径",
+  "actionConfirmChange": "确认更换",
+  "dialogDeleteGroupTitle": "确认移除同步组",
+  "dialogDeleteGroupContent": "将移除同步组“{name}”的配置、历史元数据与设备信任记录，磁盘上的同步目录文件会被保留。",
+  "@dialogDeleteGroupContent": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "actionConfirmDelete": "确认移除",
+
+  "sectionPeerTrustTitle": "局域网设备与成对信任",
+  "sectionPeerTrustSubtitle": "两端各自确认信任后才允许交换清单与文件",
+  "peersEmptyTitle": "暂未发现同组局域网设备",
+  "peersEmptyEnabledHint": "请确认另一台设备已加入相同的 8 位同步组 ID，且位于同一局域网并允许 UDP 组播发现。",
+  "peersEmptyDisabledHint": "当前同步组已停用，启用后将恢复局域网设备发现。",
+  "colDeviceIdentity": "设备与标识",
+  "colPresence": "在线状态",
+  "colLocalTrust": "本机信任对方",
+  "colRemoteTrustAndLink": "对方信任与链路状态",
+  "presenceOnline": "在线",
+  "presenceOffline": "离线",
+  "presenceUnchecked": "未检测",
+  "presenceDisabled": "未检测（组已停用）",
+  "trustTrusted": "已信任",
+  "trustUntrusted": "未信任",
+  "localTrustLabel": "本机：{status}",
+  "@localTrustLabel": {
+    "placeholders": {
+      "status": { "type": "String" }
+    }
+  },
+  "remoteTrustLabel": "对方：{status}",
+  "@remoteTrustLabel": {
+    "placeholders": {
+      "status": { "type": "String" }
+    }
+  },
+  "remoteTrusted": "已信任本机",
+  "remoteUntrusted": "未信任本机",
+  "remoteUnknown": "未知",
+  "trustSummaryMutual": "双方均已确认信任",
+  "trustSummaryLocalOnly": "本机已信任，等待对方确认",
+  "trustSummaryLocalUnknownRemote": "本机已信任，对方信任状态未知",
+  "trustSummaryRemoteOnly": "对方已信任本机，本机尚未开启信任",
+  "trustSummaryNeither": "本机未信任该设备，不会同步文件",
+
+  "conflictsSelectGroupHint": "请先选择或创建一个同步组以查看冲突记录。",
+  "conflictsEmptyTitle": "当前同步组没有未处理的冲突",
+  "conflictsEmptyDesc": "当两台设备同时修改同一文件时，系统会自动保留冲突副本并在此列出，供你决定保留哪一版。",
+  "conflictBadgeOpen": "待处理冲突",
+  "conflictDetectedAt": "发现时间：{time}",
+  "@conflictDetectedAt": {
+    "placeholders": {
+      "time": { "type": "String" }
+    }
+  },
+  "conflictLocalCopy": "本地冲突副本：{path}",
+  "@conflictLocalCopy": {
+    "placeholders": {
+      "path": { "type": "String" }
+    }
+  },
+  "actionKeepLocal": "保留本地",
+  "actionKeepRemote": "保留远端",
+  "actionKeepBoth": "保留两份",
+
+  "historySelectGroupHint": "请先选择或创建一个同步组以查看文件版本历史。",
+  "historyEmptyTitle": "暂无已索引的文件版本",
+  "historyEmptyDesc": "回到「概览与设备」点击“立即同步”扫描本地根目录后，文件快照会自动记录到 CAS 版本库。",
+  "historyTrackedFiles": "已追踪文件 ({count})",
+  "@historyTrackedFiles": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "historySnapshotsHeader": "CAS 历史快照：{path}",
+  "@historySnapshotsHeader": {
+    "placeholders": {
+      "path": { "type": "String" }
+    }
+  },
+  "historySheetTitle": "历史版本：{path}",
+  "@historySheetTitle": {
+    "placeholders": {
+      "path": { "type": "String" }
+    }
+  },
+  "historyNoSnapshots": "该文件尚无历史快照。",
+  "historyCurrentVersion": "当前版本",
+  "historyRecordedAt": "记录时间：{time}",
+  "@historyRecordedAt": {
+    "placeholders": {
+      "time": { "type": "String" }
+    }
+  },
+  "actionRestoreVersion": "恢复此版本",
+
+  "rulesSelectGroupHint": "请先选择或创建一个同步组以配置同步规则。",
+  "rulesHeader": "自动触发规则 ({count})",
+  "@rulesHeader": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "rulesSubtitle": "支持目录文件变更防抖触发，或按周与固定时间定时同步。",
+  "actionAddRule": "添加规则",
+  "rulesEmptyHint": "尚未配置自动触发规则，可点击右上角“添加规则”启用目录监听或定时闹钟。",
+  "ruleDirectoryDesc": "目录内容变化时自动同步",
+  "ruleDirectoryKind": "目录变更触发",
+  "ruleAlarmKind": "定时闹钟触发",
+  "ruleAlarmDesc": "每周 {days} {time} ({zone})",
+  "@ruleAlarmDesc": {
+    "placeholders": {
+      "days": { "type": "String" },
+      "time": { "type": "String" },
+      "zone": { "type": "String" }
+    }
+  },
+  "tooltipDeleteRule": "删除规则",
+  "dialogAddRuleTitle": "新增同步触发规则",
+  "ruleSegmentDirectory": "目录变更",
+  "ruleSegmentAlarm": "定时闹钟",
+  "fieldAlarmTimeLabel": "触发时间 (HH:mm)",
+  "weekdayMon": "周一",
+  "weekdayTue": "周二",
+  "weekdayWed": "周三",
+  "weekdayThu": "周四",
+  "weekdayFri": "周五",
+  "weekdaySat": "周六",
+  "weekdaySun": "周日",
+
+  "settingsAppearanceTitle": "界面语言",
+  "settingsLanguageLabel": "显示语言",
+  "settingsLanguageDesc": "默认跟随操作系统语言，也可随时切换并立即生效。",
+  "langSystem": "跟随系统",
+  "langZh": "简体中文",
+  "langEn": "English",
+  "settingsNodeIdentityTitle": "本机节点身份",
+  "settingsNodeName": "节点名称",
+  "settingsNodeId": "Node ID",
+  "settingsDeviceId": "Device ID",
+  "settingsSyncPort": "局域网同步端口",
+  "settingsTlsFingerprint": "TLS 证书指纹",
+  "tooltipCopyFingerprint": "复制证书指纹",
+  "snackbarFingerprintCopied": "已复制证书指纹",
+  "settingsStorageTitle": "数据存储与 Web 演示端联调",
+  "settingsDataDir": "本地数据目录",
+  "actionOpenDir": "打开目录",
+  "settingsLocalHttp": "本地管理 HTTP 服务",
+  "actionCopyAddress": "复制地址",
+  "snackbarHttpOriginCopied": "已复制本地管理服务地址",
+  "settingsLocalHttpDesc": "该地址仅绑定本机回环 127.0.0.1，用于连接标准 Vue 3 课程设计演示端。",
+
+  "emptyZeroGroupsTitle": "尚未配置同步组",
+  "emptyZeroGroupsDesc": "每个同步组绑定本机一个独立根目录，并生成 8 位组 ID。你可以新建一个同步组，或输入另一台设备的组 ID 加入同步。",
+  "timeUnknown": "时间未知",
+  "startupFailedTitle": "ItemSync 启动失败",
+
+  "fbPasswordEmpty": "密码不能为空",
+  "fbPasswordRequired": "请输入本机密码",
+  "fbPasswordWrong": "密码错误",
+  "fbPasswordSet": "已设置本机密码并解锁",
+  "fbGroupCreated": "已创建同步组 {id}",
+  "@fbGroupCreated": {
+    "placeholders": {
+      "id": { "type": "String" }
+    }
+  },
+  "fbGroupJoined": "已加入同步组 {id}",
+  "@fbGroupJoined": {
+    "placeholders": {
+      "id": { "type": "String" }
+    }
+  },
+  "fbGroupRenamed": "已重命名为 {name}",
+  "@fbGroupRenamed": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "fbGroupEnabled": "已启用同步组",
+  "fbGroupDisabled": "已停用同步组",
+  "fbGroupRootChanged": "已更新同步根目录",
+  "fbGroupDeleted": "已移除同步组（本地文件已保留）",
+  "fbDeviceTrusted": "已信任设备 {id}",
+  "@fbDeviceTrusted": {
+    "placeholders": {
+      "id": { "type": "String" }
+    }
+  },
+  "fbDeviceUntrusted": "已取消信任设备 {id}",
+  "@fbDeviceUntrusted": {
+    "placeholders": {
+      "id": { "type": "String" }
+    }
+  },
+  "fbSyncLocalOnly": "已完成本地索引扫描（当前无在线互信设备）",
+  "fbSyncCompleted": "同步完成：拉取 {pulled} 项，冲突 {conflicts} 项",
+  "@fbSyncCompleted": {
+    "placeholders": {
+      "pulled": { "type": "int" },
+      "conflicts": { "type": "int" }
+    }
+  },
+  "fbSyncAllCompleted": "全部同步完成：共执行 {sessions} 次对端会话，拉取 {pulled} 项",
+  "@fbSyncAllCompleted": {
+    "placeholders": {
+      "sessions": { "type": "int" },
+      "pulled": { "type": "int" }
+    }
+  },
+  "fbConflictResolved": "冲突已处理",
+  "fbVersionRestored": "已恢复到所选历史版本",
+  "fbRuleAdded": "已添加同步规则",
+  "fbRuleDeleted": "已删除同步规则",
+  "fbDataDirOpened": "已打开数据目录",
+  "fbDataDirUnsupported": "当前平台不支持直接打开目录"
+}

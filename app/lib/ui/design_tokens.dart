@@ -366,12 +366,14 @@ final class BenchSurface extends StatelessWidget {
 final class InlineFeedbackBar extends StatelessWidget {
   final String message;
   final bool isError;
+  final String closeLabel;
   final VoidCallback onClose;
 
   const InlineFeedbackBar({
     super.key,
     required this.message,
     required this.isError,
+    required this.closeLabel,
     required this.onClose,
   });
 
@@ -409,7 +411,7 @@ final class InlineFeedbackBar extends StatelessWidget {
               minimumSize: Size.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-            child: const Text('关闭'),
+            child: Text(closeLabel),
           ),
         ],
       ),

@@ -1,15 +1,41 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:itemsync_core/itemsync_core.dart';
+
+import '../l10n/generated/app_localizations.dart';
+import 'locale_preference.dart';
+
+/// 结构化操作反馈：按当前界面语言延迟格式化，切换语言后立即重绘。
+final class AppFeedback {
+  final bool isError;
+  final String Function(AppLocalizations l10n) _format;
+
+  const AppFeedback._({
+    required this.isError,
+    required String Function(AppLocalizations l10n) format,
+  }) : _format = format;
+
+  factory AppFeedback.info(String Function(AppLocalizations l10n) format) =>
+      AppFeedback._(isError: false, format: format);
+
+  factory AppFeedback.error(String Function(AppLocalizations l10n) format) =>
+      AppFeedback._(isError: true, format: format);
+
+  factory AppFeedback.rawError(String message) =>
+      AppFeedback._(isError: true, format: (_) => message);
+
+  String resolve(AppLocalizations l10n) => _format(l10n);
+}
 
 /// Flutter 主交互端状态控制器，直接调用 [ManagementBackend]（无额外 HTTP 跳转开销）。
 final class AppController extends ChangeNotifier {
   final ManagementBackend backend;
   final Uri? managementHttpOrigin;
+  final LocalePreferenceStore _localeStore;
 
+  AppLanguage _language;
   bool _unlocked = false;
   bool _busy = false;
-  String? _errorMessage;
-  String? _statusMessage;
+  AppFeedback? _feedback;
 
   List<ManagementGroupRow> _groups = const [];
   String? _selectedGroupId;
@@ -23,13 +49,17 @@ final class AppController extends ChangeNotifier {
   AppController({
     required this.backend,
     this.managementHttpOrigin,
-  });
+    LocalePreferenceStore? localeStore,
+  })  : _localeStore = localeStore ?? MemoryLocalePreferenceStore(),
+        _language = (localeStore ?? MemoryLocalePreferenceStore()).load();
+
+  AppLanguage get language => _language;
+  Locale? get locale => _language.locale;
 
   bool get needsSetup => !backend.hasLocalPassword;
   bool get unlocked => _unlocked;
   bool get busy => _busy;
-  String? get errorMessage => _errorMessage;
-  String? get statusMessage => _statusMessage;
+  AppFeedback? get feedback => _feedback;
 
   List<ManagementGroupRow> get groups => _groups;
   String? get selectedGroupId => _selectedGroupId;
@@ -49,47 +79,55 @@ final class AppController extends ChangeNotifier {
 
   String get dataDirPath => backend.dataDirPath;
 
+  Future<void> setLanguage(AppLanguage next) async {
+    if (_language == next) return;
+    _language = next;
+    notifyListeners();
+    await _localeStore.save(next);
+  }
+
   void clearMessages() {
-    _errorMessage = null;
-    _statusMessage = null;
+    _feedback = null;
     notifyListeners();
   }
 
   Future<bool> setupPassword(String password) async {
     if (password.trim().isEmpty) {
-      _errorMessage = '密码不能为空';
+      _feedback = AppFeedback.error((l) => l.fbPasswordEmpty);
       notifyListeners();
       return false;
     }
     return _runGuard(() async {
       await backend.setLocalPassword(password);
       _unlocked = true;
-      _statusMessage = '已设置本机密码并解锁';
+      _feedback = AppFeedback.info((l) => l.fbPasswordSet);
       await _loadAll();
     });
   }
 
   Future<bool> unlock(String password) async {
     if (password.isEmpty) {
-      _errorMessage = '请输入本机密码';
+      _feedback = AppFeedback.error((l) => l.fbPasswordRequired);
       notifyListeners();
       return false;
     }
-    return _runGuard(() async {
-      final ok = await backend.verifyLocalPassword(password);
-      if (!ok) {
-        throw const ManagementException(401, '密码错误');
+    var verified = false;
+    final ok = await _runGuard(() async {
+      verified = await backend.verifyLocalPassword(password);
+      if (!verified) {
+        _feedback = AppFeedback.error((l) => l.fbPasswordWrong);
+        return;
       }
       _unlocked = true;
-      _statusMessage = null;
+      _feedback = null;
       await _loadAll();
     });
+    return ok && verified;
   }
 
   void lock() {
     _unlocked = false;
-    _statusMessage = null;
-    _errorMessage = null;
+    _feedback = null;
     notifyListeners();
   }
 
@@ -105,7 +143,7 @@ final class AppController extends ChangeNotifier {
   Future<bool> createGroup(String name, String rootPath) async => _runGuard(() async {
         final id = await backend.createGroup(name.trim(), rootPath.trim());
         _selectedGroupId = id.value;
-        _statusMessage = '已创建同步组 ${id.value}';
+        _feedback = AppFeedback.info((l) => l.fbGroupCreated(id.value));
         await _loadAll();
       });
 
@@ -113,16 +151,17 @@ final class AppController extends ChangeNotifier {
         final id = GroupId.parse(rawId);
         await backend.joinGroup(id, name.trim(), rootPath.trim());
         _selectedGroupId = id.value;
-        _statusMessage = '已加入同步组 ${id.value}';
+        _feedback = AppFeedback.info((l) => l.fbGroupJoined(id.value));
         await _loadAll();
       });
 
   Future<bool> renameSelectedGroup(String newName) async {
     final id = _selectedGroupId;
     if (id == null) return false;
+    final trimmed = newName.trim();
     return _runGuard(() async {
-      await backend.renameGroup(GroupId.parse(id), newName.trim());
-      _statusMessage = '已重命名为 ${newName.trim()}';
+      await backend.renameGroup(GroupId.parse(id), trimmed);
+      _feedback = AppFeedback.info((l) => l.fbGroupRenamed(trimmed));
       await _loadAll();
     });
   }
@@ -132,7 +171,7 @@ final class AppController extends ChangeNotifier {
     if (id == null) return false;
     return _runGuard(() async {
       await backend.setGroupEnabled(GroupId.parse(id), enabled);
-      _statusMessage = enabled ? '已启用同步组' : '已停用同步组';
+      _feedback = AppFeedback.info((l) => enabled ? l.fbGroupEnabled : l.fbGroupDisabled);
       await _loadAll();
     });
   }
@@ -142,7 +181,7 @@ final class AppController extends ChangeNotifier {
     if (id == null) return false;
     return _runGuard(() async {
       await backend.changeGroupRoot(GroupId.parse(id), newRootPath.trim());
-      _statusMessage = '已更新同步根目录';
+      _feedback = AppFeedback.info((l) => l.fbGroupRootChanged);
       await _loadAll();
     });
   }
@@ -153,7 +192,7 @@ final class AppController extends ChangeNotifier {
     return _runGuard(() async {
       await backend.deleteGroup(GroupId.parse(id));
       _selectedGroupId = null;
-      _statusMessage = '已移除同步组（本地文件已保留）';
+      _feedback = AppFeedback.info((l) => l.fbGroupDeleted);
       await _loadAll();
     });
   }
@@ -164,7 +203,9 @@ final class AppController extends ChangeNotifier {
     return _runGuard(() async {
       _devices = await backend.setDeviceTrust(GroupId.parse(id), DeviceId(deviceId), trusted);
       _groupStatus = await backend.groupStatus(GroupId.parse(id));
-      _statusMessage = trusted ? '已信任设备 $deviceId' : '已取消信任设备 $deviceId';
+      _feedback = AppFeedback.info(
+        (l) => trusted ? l.fbDeviceTrusted(deviceId) : l.fbDeviceUntrusted(deviceId),
+      );
     });
   }
 
@@ -175,9 +216,9 @@ final class AppController extends ChangeNotifier {
       final runs = await backend.syncGroup(GroupId.parse(id));
       final pulled = runs.fold<int>(0, (sum, r) => sum + r.pulled);
       final conflicts = runs.fold<int>(0, (sum, r) => sum + r.conflicts);
-      _statusMessage = runs.isEmpty
-          ? '已完成本地索引扫描（当前无在线互信设备）'
-          : '同步完成：拉取 $pulled 项，冲突 $conflicts 项';
+      _feedback = runs.isEmpty
+          ? AppFeedback.info((l) => l.fbSyncLocalOnly)
+          : AppFeedback.info((l) => l.fbSyncCompleted(pulled, conflicts));
       await _loadSelectedGroup();
     });
   }
@@ -185,7 +226,7 @@ final class AppController extends ChangeNotifier {
   Future<bool> syncAll() async => _runGuard(() async {
         final runs = await backend.syncAll();
         final pulled = runs.fold<int>(0, (sum, r) => sum + r.pulled);
-        _statusMessage = '全部同步完成：共执行 ${runs.length} 次对端会话，拉取 $pulled 项';
+        _feedback = AppFeedback.info((l) => l.fbSyncAllCompleted(runs.length, pulled));
         await _loadAll();
       });
 
@@ -200,7 +241,7 @@ final class AppController extends ChangeNotifier {
       );
       _groupStatus = await backend.groupStatus(GroupId.parse(id));
       _historyItems = backend.historyItems(GroupId.parse(id));
-      _statusMessage = '冲突已处理';
+      _feedback = AppFeedback.info((l) => l.fbConflictResolved);
     });
   }
 
@@ -215,7 +256,7 @@ final class AppController extends ChangeNotifier {
     if (id == null) return false;
     return _runGuard(() async {
       await backend.restoreVersion(GroupId.parse(id), ItemId(itemId), VersionId(versionId));
-      _statusMessage = '已恢复到所选历史版本';
+      _feedback = AppFeedback.info((l) => l.fbVersionRestored);
       _historyItems = backend.historyItems(GroupId.parse(id));
     });
   }
@@ -225,7 +266,7 @@ final class AppController extends ChangeNotifier {
     if (id == null) return false;
     return _runGuard(() async {
       _rules = await backend.addRule(GroupId.parse(id), config);
-      _statusMessage = '已添加同步规则';
+      _feedback = AppFeedback.info((l) => l.fbRuleAdded);
     });
   }
 
@@ -242,13 +283,15 @@ final class AppController extends ChangeNotifier {
     if (id == null) return false;
     return _runGuard(() async {
       _rules = await backend.deleteRule(GroupId.parse(id), TriggerId(ruleId));
-      _statusMessage = '已删除同步规则';
+      _feedback = AppFeedback.info((l) => l.fbRuleDeleted);
     });
   }
 
   Future<bool> openDataDir() async => _runGuard(() async {
         final opened = await backend.openDataDir();
-        _statusMessage = opened ? '已打开数据目录' : '当前平台不支持直接打开目录';
+        _feedback = AppFeedback.info(
+          (l) => opened ? l.fbDataDirOpened : l.fbDataDirUnsupported,
+        );
       });
 
   Future<void> _loadAll() async {
@@ -282,19 +325,19 @@ final class AppController extends ChangeNotifier {
 
   Future<bool> _runGuard(Future<void> Function() action) async {
     _busy = true;
-    _errorMessage = null;
+    _feedback = null;
     notifyListeners();
     try {
       await action();
       return true;
     } on ManagementException catch (e) {
-      _errorMessage = e.message;
+      _feedback = AppFeedback.rawError(e.message);
       return false;
     } on ArgumentError catch (e) {
-      _errorMessage = e.message?.toString() ?? e.toString();
+      _feedback = AppFeedback.rawError(e.message?.toString() ?? e.toString());
       return false;
     } catch (e) {
-      _errorMessage = e.toString();
+      _feedback = AppFeedback.rawError(e.toString());
       return false;
     } finally {
       _busy = false;

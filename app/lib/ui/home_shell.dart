@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_controller.dart';
 import 'design_tokens.dart';
 import 'group_panels.dart';
@@ -20,16 +21,18 @@ final class HomeShell extends StatefulWidget {
 final class _HomeShellState extends State<HomeShell> {
   int _tabIndex = 0;
 
-  static const _tabs = [
-    (label: '概览与设备', icon: Icons.hub_outlined, activeIcon: Icons.hub),
-    (label: '冲突处理', icon: Icons.warning_amber_outlined, activeIcon: Icons.warning_amber),
-    (label: '版本历史', icon: Icons.history_outlined, activeIcon: Icons.history),
-    (label: '同步规则', icon: Icons.tune_outlined, activeIcon: Icons.tune),
-    (label: '本机设置', icon: Icons.settings_outlined, activeIcon: Icons.settings),
-  ];
+  List<({String label, IconData icon, IconData activeIcon})> _tabs(AppLocalizations l10n) => [
+        (label: l10n.tabOverviewDevices, icon: Icons.hub_outlined, activeIcon: Icons.hub),
+        (label: l10n.tabConflicts, icon: Icons.warning_amber_outlined, activeIcon: Icons.warning_amber),
+        (label: l10n.tabHistory, icon: Icons.history_outlined, activeIcon: Icons.history),
+        (label: l10n.tabRules, icon: Icons.tune_outlined, activeIcon: Icons.tune),
+        (label: l10n.tabSettings, icon: Icons.settings_outlined, activeIcon: Icons.settings),
+      ];
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final tabs = _tabs(l10n);
     final ctrl = widget.controller;
     final isWide = MediaQuery.sizeOf(context).width >= 840;
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
@@ -43,10 +46,12 @@ final class _HomeShellState extends State<HomeShell> {
       ),
     );
 
-    final feedback = (ctrl.errorMessage != null || ctrl.statusMessage != null)
+    final fb = ctrl.feedback;
+    final feedback = fb != null
         ? InlineFeedbackBar(
-            message: ctrl.errorMessage ?? ctrl.statusMessage ?? '',
-            isError: ctrl.errorMessage != null,
+            message: fb.resolve(l10n),
+            isError: fb.isError,
+            closeLabel: l10n.actionClose,
             onClose: ctrl.clearMessages,
           )
         : null;
@@ -72,7 +77,7 @@ final class _HomeShellState extends State<HomeShell> {
                     controller: ctrl,
                     selectedTabIndex: _tabIndex,
                     conflictCount: openConflicts,
-                    tabs: _tabs,
+                    tabs: tabs,
                     onSelectTab: (i) => setState(() => _tabIndex = i),
                   ),
                   if (feedback != null) feedback,
@@ -93,7 +98,7 @@ final class _HomeShellState extends State<HomeShell> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              ctrl.selectedGroup?.name ?? 'ItemSync',
+              ctrl.selectedGroup?.name ?? l10n.appTitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -110,12 +115,12 @@ final class _HomeShellState extends State<HomeShell> {
         ),
         actions: [
           IconButton(
-            tooltip: '刷新状态',
+            tooltip: l10n.tooltipRefreshStatus,
             onPressed: ctrl.busy ? null : ctrl.refreshAll,
             icon: const Icon(Icons.refresh, size: 20),
           ),
           IconButton(
-            tooltip: '锁定界面',
+            tooltip: l10n.tooltipLockUi,
             onPressed: ctrl.lock,
             icon: const Icon(Icons.lock_outline, size: 20),
           ),
@@ -152,7 +157,7 @@ final class _HomeShellState extends State<HomeShell> {
           height: 64,
           selectedIndex: _tabIndex,
           onDestinationSelected: (i) => setState(() => _tabIndex = i),
-          destinations: _tabs.indexed.map((entry) {
+          destinations: tabs.indexed.map((entry) {
             final (idx, t) = entry;
             final showBadge = idx == 1 && openConflicts > 0;
             return NavigationDestination(
@@ -202,7 +207,6 @@ final class _HomeShellState extends State<HomeShell> {
   }
 }
 
-/// 桌面端右侧顶栏：左侧展示当前组标识与快捷复制，右侧为全局控制；下沿是紧凑内嵌分段标签轨。
 final class _DesktopCommandHeader extends StatelessWidget {
   final AppController controller;
   final int selectedTabIndex;
@@ -220,6 +224,7 @@ final class _DesktopCommandHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final group = controller.selectedGroup;
     final running = controller.groupStatus?['running'] == true;
 
@@ -250,22 +255,22 @@ final class _DesktopCommandHeader extends StatelessWidget {
                     onTap: () {
                       Clipboard.setData(ClipboardData(text: group.id));
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('已复制同步组 ID：${group.id}')),
+                        SnackBar(content: Text(l10n.snackbarGroupIdCopied(group.id))),
                       );
                     },
                     child: Tooltip(
-                      message: '点击复制同步组 ID',
+                      message: l10n.tooltipCopyGroupId,
                       child: MonoTag(group.id),
                     ),
                   ),
                   const SizedBox(width: 10),
                   if (running)
-                    const StatusPill.signal('运行中')
+                    StatusPill.signal(l10n.statusRunning)
                   else
-                    const StatusPill.neutral('已停用'),
+                    StatusPill.neutral(l10n.statusDisabled),
                 ] else
                   Text(
-                    '工作台',
+                    l10n.headerWorkbench,
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                 const Spacer(),
@@ -279,7 +284,7 @@ final class _DesktopCommandHeader extends StatelessWidget {
                     ),
                   ),
                 IconButton(
-                  tooltip: '刷新状态',
+                  tooltip: l10n.tooltipRefreshStatus,
                   onPressed: controller.busy ? null : controller.refreshAll,
                   icon: const Icon(Icons.refresh, size: 19),
                 ),
@@ -287,11 +292,11 @@ final class _DesktopCommandHeader extends StatelessWidget {
                 OutlinedButton.icon(
                   onPressed: controller.busy ? null : controller.syncAll,
                   icon: const Icon(Icons.sync, size: 16),
-                  label: const Text('同步全部'),
+                  label: Text(l10n.actionSyncAll),
                 ),
                 const SizedBox(width: 6),
                 IconButton(
-                  tooltip: '锁定界面',
+                  tooltip: l10n.tooltipLockUi,
                   onPressed: controller.lock,
                   icon: const Icon(Icons.lock_outline, size: 19),
                 ),
@@ -300,67 +305,70 @@ final class _DesktopCommandHeader extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Row(
-              children: tabs.indexed.map((entry) {
-                final (idx, tab) = entry;
-                final active = idx == selectedTabIndex;
-                final badge = idx == 1 && conflictCount > 0 ? conflictCount : null;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: InkWell(
-                    onTap: () => onSelectTab(idx),
-                    borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      decoration: BoxDecoration(
-                        border: Border(
-                          bottom: BorderSide(
-                            color: active ? AppPalette.cobalt : Colors.transparent,
-                            width: 2.5,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: tabs.indexed.map((entry) {
+                  final (idx, tab) = entry;
+                  final active = idx == selectedTabIndex;
+                  final badge = idx == 1 && conflictCount > 0 ? conflictCount : null;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: InkWell(
+                      onTap: () => onSelectTab(idx),
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          border: Border(
+                            bottom: BorderSide(
+                              color: active ? AppPalette.cobalt : Colors.transparent,
+                              width: 2.5,
+                            ),
                           ),
                         ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            active ? tab.activeIcon : tab.icon,
-                            size: 16,
-                            color: active ? AppPalette.cobalt : AppPalette.muted,
-                          ),
-                          const SizedBox(width: 7),
-                          Text(
-                            tab.label,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                              color: active ? AppPalette.cobaltDark : AppPalette.muted,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              active ? tab.activeIcon : tab.icon,
+                              size: 16,
+                              color: active ? AppPalette.cobalt : AppPalette.muted,
                             ),
-                          ),
-                          if (badge != null) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: AppPalette.crimson,
-                                borderRadius: BorderRadius.circular(10),
+                            const SizedBox(width: 7),
+                            Text(
+                              tab.label,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                                color: active ? AppPalette.cobaltDark : AppPalette.muted,
                               ),
-                              child: Text(
-                                '$badge',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
+                            ),
+                            if (badge != null) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: AppPalette.crimson,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  '$badge',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white,
+                                  ),
                                 ),
                               ),
-                            ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-                );
-              }).toList(),
+                  );
+                }).toList(),
+              ),
             ),
           ),
         ],
@@ -369,7 +377,6 @@ final class _DesktopCommandHeader extends StatelessWidget {
   }
 }
 
-/// 左侧深石板锚定栏：展示品牌、同步组列表（带激活态钴蓝指示条与启停状态点）及底部建组/入组入口。
 final class _GroupRail extends StatelessWidget {
   final AppController controller;
   final VoidCallback onCreateGroup;
@@ -385,6 +392,7 @@ final class _GroupRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final groups = controller.groups;
     final displayName = controller.nodeStatus?['displayName'] as String?;
 
@@ -411,9 +419,9 @@ final class _GroupRail extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'ItemSync',
-                        style: TextStyle(
+                      Text(
+                        l10n.appTitle,
+                        style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w600,
                           color: AppPalette.railInk,
@@ -437,7 +445,7 @@ final class _GroupRail extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
             child: Text(
-              '同步组 (${groups.length}/5)',
+              l10n.sidebarGroupsTitle(groups.length),
               style: const TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
@@ -447,13 +455,17 @@ final class _GroupRail extends StatelessWidget {
           ),
           Expanded(
             child: groups.isEmpty
-                ? const Center(
+                ? Center(
                     child: Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 20),
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
                       child: Text(
-                        '暂无同步组\n可在下方新建或加入已有同步组',
+                        l10n.sidebarEmptyHint,
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 13, color: AppPalette.railMuted, height: 1.5),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppPalette.railMuted,
+                          height: 1.5,
+                        ),
                       ),
                     ),
                   )
@@ -533,9 +545,9 @@ final class _GroupRail extends StatelessWidget {
                                           ),
                                           if (!g.enabled) ...[
                                             const SizedBox(width: 6),
-                                            const Text(
-                                              '已停用',
-                                              style: TextStyle(
+                                            Text(
+                                              l10n.statusDisabled,
+                                              style: const TextStyle(
                                                 fontSize: 11,
                                                 color: AppPalette.railMuted,
                                               ),
@@ -564,7 +576,7 @@ final class _GroupRail extends StatelessWidget {
                   key: const Key('create_group_button'),
                   onPressed: controller.busy ? null : onCreateGroup,
                   icon: const Icon(Icons.add, size: 17),
-                  label: const Text('新建同步组'),
+                  label: Text(l10n.actionCreateGroup),
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
@@ -576,7 +588,7 @@ final class _GroupRail extends StatelessWidget {
                     backgroundColor: AppPalette.railHover.withValues(alpha: 0.45),
                   ),
                   icon: const Icon(Icons.group_add_outlined, size: 17),
-                  label: const Text('加入已有组'),
+                  label: Text(l10n.actionJoinGroup),
                 ),
               ],
             ),
@@ -610,64 +622,65 @@ final class _GroupFormDialogState extends State<_GroupFormDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: Text(widget.isJoin ? '加入已有同步组' : '新建同步组'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 360),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                widget.isJoin
-                    ? '输入另一台设备显示的 8 位组 ID，并指定本机存放文件的同步根目录。'
-                    : '新建组将生成 8 位组 ID；同组其他设备输入该 ID 并建立双向信任即可同步。',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 16),
-              if (widget.isJoin) ...[
-                TextField(
-                  key: const Key('group_id_field'),
-                  controller: _idCtrl,
-                  style: AppTypography.mono(size: 13.5),
-                  decoration: const InputDecoration(
-                    labelText: '8 位同步组 ID',
-                    hintText: '例如 abcd1234',
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return AlertDialog(
+      title: Text(widget.isJoin ? l10n.dialogJoinGroupTitle : l10n.dialogCreateGroupTitle),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 360),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.isJoin ? l10n.dialogJoinGroupDesc : l10n.dialogCreateGroupDesc,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 16),
+            if (widget.isJoin) ...[
               TextField(
-                key: const Key('group_name_field'),
-                controller: _nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: '同步组名称',
-                  hintText: '例如 课程设计资料',
+                key: const Key('group_id_field'),
+                controller: _idCtrl,
+                style: AppTypography.mono(size: 13.5),
+                decoration: InputDecoration(
+                  labelText: l10n.fieldGroupIdLabel,
+                  hintText: l10n.fieldGroupIdHint,
                 ),
               ),
               const SizedBox(height: 12),
-              TextField(
-                key: const Key('group_root_field'),
-                controller: _rootCtrl,
-                style: AppTypography.mono(size: 13),
-                decoration: const InputDecoration(
-                  labelText: '本地同步根目录路径',
-                  hintText: r'例如 D:\Sync\Project',
-                ),
-              ),
             ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
-          FilledButton(
-            key: const Key('group_dialog_submit'),
-            onPressed: () => Navigator.pop(
-              context,
-              (id: _idCtrl.text, name: _nameCtrl.text, root: _rootCtrl.text),
+            TextField(
+              key: const Key('group_name_field'),
+              controller: _nameCtrl,
+              decoration: InputDecoration(
+                labelText: l10n.fieldGroupNameLabel,
+                hintText: l10n.fieldGroupNameHint,
+              ),
             ),
-            child: Text(widget.isJoin ? '加入同步组' : '创建同步组'),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('group_root_field'),
+              controller: _rootCtrl,
+              style: AppTypography.mono(size: 13),
+              decoration: InputDecoration(
+                labelText: l10n.fieldGroupRootLabel,
+                hintText: l10n.fieldGroupRootHint,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.actionCancel)),
+        FilledButton(
+          key: const Key('group_dialog_submit'),
+          onPressed: () => Navigator.pop(
+            context,
+            (id: _idCtrl.text, name: _nameCtrl.text, root: _rootCtrl.text),
           ),
-        ],
-      );
+          child: Text(widget.isJoin ? l10n.actionJoinGroupSubmit : l10n.actionCreateGroupSubmit),
+        ),
+      ],
+    );
+  }
 }

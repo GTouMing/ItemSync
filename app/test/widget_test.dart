@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:itemsync_app/main.dart';
 import 'package:itemsync_app/state/app_controller.dart';
+import 'package:itemsync_app/state/locale_preference.dart';
 import 'package:itemsync_core/itemsync_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -197,9 +198,11 @@ void main() {
     final controller = AppController(
       backend: _InMemoryBackend(),
       managementHttpOrigin: Uri.parse('http://127.0.0.1:48080'),
+      localeStore: MemoryLocalePreferenceStore(AppLanguage.zh),
     );
 
     await tester.pumpWidget(ItemSyncApp(controller: controller));
+    await tester.pumpAndSettle();
     expect(find.text('首次启动请设置本机管理密码'), findsOneWidget);
 
     await tester.enterText(find.byKey(const Key('lock_password_field')), 'secret-123');
@@ -258,6 +261,67 @@ void main() {
     expect(find.text('移动同步组'), findsOneWidget);
     expect(find.text('Android 随身机'), findsOneWidget);
     expect(find.byType(NavigationBar), findsOneWidget);
+  });
+
+  testWidgets('supports live switching between zh and en on lock screen and settings',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final store = MemoryLocalePreferenceStore(AppLanguage.zh);
+    final controller = AppController(backend: _InMemoryBackend(), localeStore: store);
+
+    await tester.pumpWidget(ItemSyncApp(controller: controller));
+    await tester.pumpAndSettle();
+    expect(find.text('首次启动请设置本机管理密码'), findsOneWidget);
+
+    // 锁屏页切换到英文
+    await tester.tap(find.byKey(const Key('lock_language_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('English').last);
+    await tester.pumpAndSettle();
+
+    expect(store.load(), AppLanguage.en);
+    expect(find.text('Set a local management password for first-time startup'), findsOneWidget);
+
+    // 英文模式下设置密码并进入主工作台
+    await tester.enterText(find.byKey(const Key('lock_password_field')), 'secret-en');
+    await tester.enterText(find.byKey(const Key('lock_confirm_field')), 'secret-en');
+    await tester.tap(find.byKey(const Key('lock_submit_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sync Groups (0/5)'), findsOneWidget);
+    expect(find.text('Local password saved and console unlocked'), findsOneWidget);
+
+    // 进入 Settings 切回简体中文，反馈栏与导航栏即时切换
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('简体中文'));
+    await tester.pumpAndSettle();
+
+    expect(store.load(), AppLanguage.zh);
+    expect(find.text('同步组 (0/5)'), findsOneWidget);
+    expect(find.text('已设置本机密码并解锁'), findsOneWidget);
+  });
+
+  test('FileLocalePreferenceStore persists selected language across restarts', () async {
+    final tempDir = await Directory.systemTemp.createTemp('itemsync_locale_test_');
+    try {
+      final file = File(p.join(tempDir.path, 'locale.txt'));
+      final store = FileLocalePreferenceStore(file);
+      expect(store.load(), AppLanguage.system);
+
+      await store.save(AppLanguage.en);
+      expect(FileLocalePreferenceStore(file).load(), AppLanguage.en);
+
+      await store.save(AppLanguage.zh);
+      expect(FileLocalePreferenceStore(file).load(), AppLanguage.zh);
+    } finally {
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    }
   });
 
   test('AppController integrates with real ItemSyncNode and LocalManagementBackend', () async {

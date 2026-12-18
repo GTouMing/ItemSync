@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:itemsync_core/itemsync_core.dart';
 
+import '../l10n/generated/app_localizations.dart';
 import '../state/app_controller.dart';
+import '../state/locale_preference.dart';
 import 'design_tokens.dart';
 
 /// 概览与局域网成对信任矩阵面板。
@@ -20,6 +22,7 @@ final class OverviewDevicesPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final group = controller.selectedGroup;
     final status = controller.groupStatus;
     if (group == null || status == null) {
@@ -35,7 +38,7 @@ final class OverviewDevicesPanel extends StatelessWidget {
     final lastRun = status['lastRun'] as Map<String, Object?>?;
     final openConflicts = (status['openConflicts'] as int?) ?? 0;
     final rootPath = (status['root'] as String?) ?? '';
-    final portText = running ? '${status['port'] ?? '-'}' : '未监听';
+    final portText = running ? '${status['port'] ?? '-'}' : l10n.telemetryNotListening;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -56,9 +59,9 @@ final class OverviewDevicesPanel extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              '同步根目录',
-                              style: TextStyle(
+                            Text(
+                              l10n.labelSyncRoot,
+                              style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
                                 color: AppPalette.muted,
@@ -79,7 +82,7 @@ final class OverviewDevicesPanel extends StatelessWidget {
                           onPressed:
                               (!running || controller.busy) ? null : controller.syncSelectedGroup,
                           icon: const Icon(Icons.sync, size: 17),
-                          label: const Text('立即同步'),
+                          label: Text(l10n.actionSyncNow),
                         ),
                       ],
                     ],
@@ -91,24 +94,31 @@ final class OverviewDevicesPanel extends StatelessWidget {
                     spacing: 28,
                     runSpacing: 12,
                     children: [
-                      _TelemetryCell(label: '运行状态', value: running ? '正在监听' : '已停用'),
-                      _TelemetryCell(label: '同步端口', value: portText, mono: true),
                       _TelemetryCell(
-                        label: '未处理冲突',
-                        value: '$openConflicts 项',
+                        label: l10n.telemetryRunState,
+                        value: running ? l10n.telemetryListening : l10n.telemetryDisabled,
+                      ),
+                      _TelemetryCell(label: l10n.telemetrySyncPort, value: portText, mono: true),
+                      _TelemetryCell(
+                        label: l10n.telemetryOpenConflicts,
+                        value: l10n.telemetryConflictsCount(openConflicts),
                         mono: true,
                         highlightColor: openConflicts > 0 ? AppPalette.crimson : null,
                       ),
                       _TelemetryCell(
-                        label: '局域网已知设备',
-                        value: '${controller.devices.length} 台',
+                        label: l10n.telemetryKnownDevices,
+                        value: l10n.telemetryDevicesCount(controller.devices.length),
                         mono: true,
                       ),
                       if (lastRun != null)
                         _TelemetryCell(
-                          label: '最近同步计数',
-                          value:
-                              '拉取 ${lastRun['pulled']} / 删除 ${lastRun['deleted']} / 冲突 ${lastRun['conflicts']} / 待推 ${lastRun['pendingPush']}',
+                          label: l10n.telemetryLastSync,
+                          value: l10n.telemetryLastSyncValue(
+                            (lastRun['pulled'] as int?) ?? 0,
+                            (lastRun['deleted'] as int?) ?? 0,
+                            (lastRun['conflicts'] as int?) ?? 0,
+                            (lastRun['pendingPush'] as int?) ?? 0,
+                          ),
                           mono: true,
                         ),
                     ],
@@ -119,7 +129,7 @@ final class OverviewDevicesPanel extends StatelessWidget {
                       icon: Icons.gpp_maybe_outlined,
                       foreground: AppPalette.amber,
                       background: AppPalette.amberSoft,
-                      text: '检测到同组局域网在线设备，但当前尚未信任任何设备。请在下方成对信任列表中核对设备 ID 后开启信任。',
+                      text: l10n.trustWarningBanner,
                     ),
                   ],
                   if (lastError != null && lastError.isNotEmpty) ...[
@@ -128,7 +138,7 @@ final class OverviewDevicesPanel extends StatelessWidget {
                       icon: Icons.error_outline,
                       foreground: AppPalette.crimson,
                       background: AppPalette.crimsonSoft,
-                      text: '最近同步错误：$lastError',
+                      text: l10n.lastErrorBanner(lastError),
                     ),
                   ],
                   const SizedBox(height: 16),
@@ -142,20 +152,20 @@ final class OverviewDevicesPanel extends StatelessWidget {
                           onPressed:
                               (!running || controller.busy) ? null : controller.syncSelectedGroup,
                           icon: const Icon(Icons.sync, size: 17),
-                          label: const Text('立即同步'),
+                          label: Text(l10n.actionSyncNow),
                         ),
                       OutlinedButton.icon(
                         onPressed:
                             controller.busy ? null : () => _showRenameDialog(context, group.name),
                         icon: const Icon(Icons.edit_outlined, size: 16),
-                        label: const Text('重命名'),
+                        label: Text(l10n.actionRename),
                       ),
                       OutlinedButton.icon(
                         onPressed: controller.busy
                             ? null
                             : () => _showChangeRootDialog(context, rootPath),
                         icon: const Icon(Icons.folder_open_outlined, size: 16),
-                        label: const Text('更换目录'),
+                        label: Text(l10n.actionChangeRoot),
                       ),
                       OutlinedButton.icon(
                         onPressed: controller.busy
@@ -165,14 +175,16 @@ final class OverviewDevicesPanel extends StatelessWidget {
                           group.enabled ? Icons.pause_circle_outline : Icons.play_circle_outline,
                           size: 16,
                         ),
-                        label: Text(group.enabled ? '停用同步组' : '启用同步组'),
+                        label: Text(
+                          group.enabled ? l10n.actionDisableGroup : l10n.actionEnableGroup,
+                        ),
                       ),
                       TextButton.icon(
                         onPressed:
                             controller.busy ? null : () => _confirmDelete(context, group.name),
                         style: TextButton.styleFrom(foregroundColor: AppPalette.crimson),
                         icon: const Icon(Icons.delete_outline, size: 17),
-                        label: const Text('移除同步组'),
+                        label: Text(l10n.actionDeleteGroup),
                       ),
                     ],
                   ),
@@ -185,9 +197,9 @@ final class OverviewDevicesPanel extends StatelessWidget {
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text('局域网设备与成对信任', style: Theme.of(context).textTheme.titleMedium),
+                Text(l10n.sectionPeerTrustTitle, style: Theme.of(context).textTheme.titleMedium),
                 Text(
-                  '两端各自确认信任后才允许交换清单与文件',
+                  l10n.sectionPeerTrustSubtitle,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
@@ -207,13 +219,14 @@ final class OverviewDevicesPanel extends StatelessWidget {
   }
 
   Future<void> _showRenameDialog(BuildContext context, String currentName) async {
+    final l10n = AppLocalizations.of(context)!;
     final next = await showDialog<String>(
       context: context,
       builder: (_) => _SingleTextDialog(
-        title: '重命名同步组',
-        label: '同步组名称',
+        title: l10n.dialogRenameTitle,
+        label: l10n.fieldGroupNameLabel,
         initialValue: currentName,
-        confirmText: '保存名称',
+        confirmText: l10n.actionSaveName,
       ),
     );
     if (next != null && next.trim().isNotEmpty) {
@@ -222,13 +235,14 @@ final class OverviewDevicesPanel extends StatelessWidget {
   }
 
   Future<void> _showChangeRootDialog(BuildContext context, String currentRoot) async {
+    final l10n = AppLocalizations.of(context)!;
     final next = await showDialog<String>(
       context: context,
       builder: (_) => _SingleTextDialog(
-        title: '更换同步根目录',
-        label: '新同步目录路径',
+        title: l10n.dialogChangeRootTitle,
+        label: l10n.fieldNewRootLabel,
         initialValue: currentRoot,
-        confirmText: '确认更换',
+        confirmText: l10n.actionConfirmChange,
         mono: true,
       ),
     );
@@ -238,17 +252,18 @@ final class OverviewDevicesPanel extends StatelessWidget {
   }
 
   Future<void> _confirmDelete(BuildContext context, String name) async {
+    final l10n = AppLocalizations.of(context)!;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('确认移除同步组'),
-        content: Text('将移除同步组“$name”的配置、历史元数据与设备信任记录，磁盘上的同步目录文件会被保留。'),
+        title: Text(l10n.dialogDeleteGroupTitle),
+        content: Text(l10n.dialogDeleteGroupContent(name)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.actionCancel)),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: FilledButton.styleFrom(backgroundColor: AppPalette.crimson),
-            child: const Text('确认移除'),
+            child: Text(l10n.actionConfirmDelete),
           ),
         ],
       ),
@@ -259,7 +274,6 @@ final class OverviewDevicesPanel extends StatelessWidget {
   }
 }
 
-/// 成对信任矩阵：宽屏表格式四列对齐，窄屏分行清晰呈现「在线 / 本机信任 / 远端信任」三项独立状态。
 final class _PeerTrustMatrix extends StatelessWidget {
   final List<ManagementDeviceRow> devices;
   final bool groupEnabled;
@@ -277,6 +291,7 @@ final class _PeerTrustMatrix extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     if (devices.isEmpty) {
       return BenchSurface(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
@@ -297,15 +312,13 @@ final class _PeerTrustMatrix extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    '暂未发现同组局域网设备',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  Text(
+                    l10n.peersEmptyTitle,
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    groupEnabled
-                        ? '请确认另一台设备已加入相同的 8 位同步组 ID，且位于同一局域网并允许 UDP 组播发现。'
-                        : '当前同步组已停用，启用后将恢复局域网设备发现。',
+                    groupEnabled ? l10n.peersEmptyEnabledHint : l10n.peersEmptyDisabledHint,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -325,13 +338,13 @@ final class _PeerTrustMatrix extends StatelessWidget {
             Container(
               color: AppPalette.surfaceSubtle,
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-              child: const Row(
+              child: Row(
                 children: [
                   Expanded(
                     flex: 4,
                     child: Text(
-                      '设备与标识',
-                      style: TextStyle(
+                      l10n.colDeviceIdentity,
+                      style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: AppPalette.muted,
@@ -341,8 +354,8 @@ final class _PeerTrustMatrix extends StatelessWidget {
                   Expanded(
                     flex: 2,
                     child: Text(
-                      '在线状态',
-                      style: TextStyle(
+                      l10n.colPresence,
+                      style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: AppPalette.muted,
@@ -352,8 +365,8 @@ final class _PeerTrustMatrix extends StatelessWidget {
                   Expanded(
                     flex: 2,
                     child: Text(
-                      '本机信任对方',
-                      style: TextStyle(
+                      l10n.colLocalTrust,
+                      style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: AppPalette.muted,
@@ -363,8 +376,8 @@ final class _PeerTrustMatrix extends StatelessWidget {
                   Expanded(
                     flex: 3,
                     child: Text(
-                      '对方信任与链路状态',
-                      style: TextStyle(
+                      l10n.colRemoteTrustAndLink,
+                      style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: AppPalette.muted,
@@ -407,9 +420,11 @@ final class _PeerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final presencePill = _presencePill(device.presence, groupEnabled);
-    final remoteText = _remoteTrustText(device.remoteTrust, groupEnabled);
-    final summary = _trustSummary(device.locallyTrusted, device.remoteTrust, groupEnabled);
+    final l10n = AppLocalizations.of(context)!;
+    final presencePill = _presencePill(l10n, device.presence, groupEnabled);
+    final localStatus = device.locallyTrusted ? l10n.trustTrusted : l10n.trustUntrusted;
+    final remoteText = _remoteTrustText(l10n, device.remoteTrust, groupEnabled);
+    final summary = _trustSummary(l10n, device.locallyTrusted, device.remoteTrust, groupEnabled);
 
     if (isWide) {
       return Padding(
@@ -459,12 +474,14 @@ final class _PeerRow extends StatelessWidget {
                     onChanged: busy ? null : onToggleTrust,
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    device.locallyTrusted ? '已信任' : '未信任',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: device.locallyTrusted ? AppPalette.signal : AppPalette.muted,
+                  Flexible(
+                    child: Text(
+                      localStatus,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: device.locallyTrusted ? AppPalette.signal : AppPalette.muted,
+                      ),
                     ),
                   ),
                 ],
@@ -476,7 +493,7 @@ final class _PeerRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '对方：$remoteText',
+                    l10n.remoteTrustLabel(remoteText),
                     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                   ),
                   const SizedBox(height: 2),
@@ -528,11 +545,12 @@ final class _PeerRow extends StatelessWidget {
             children: [
               presencePill,
               StatusPill(
-                label: '本机：${device.locallyTrusted ? '已信任' : '未信任'}',
+                label: l10n.localTrustLabel(localStatus),
                 foreground: device.locallyTrusted ? AppPalette.signal : AppPalette.muted,
-                background: device.locallyTrusted ? AppPalette.signalSoft : AppPalette.surfaceSubtle,
+                background:
+                    device.locallyTrusted ? AppPalette.signalSoft : AppPalette.surfaceSubtle,
               ),
-              StatusPill.neutral('对方：$remoteText'),
+              StatusPill.neutral(l10n.remoteTrustLabel(remoteText)),
             ],
           ),
           const SizedBox(height: 6),
@@ -542,33 +560,33 @@ final class _PeerRow extends StatelessWidget {
     );
   }
 
-  static Widget _presencePill(String raw, bool enabled) {
-    if (!enabled) return const StatusPill.neutral('未检测（组已停用）');
+  static Widget _presencePill(AppLocalizations l10n, String raw, bool enabled) {
+    if (!enabled) return StatusPill.neutral(l10n.presenceDisabled);
     return switch (raw) {
-      'ONLINE' => const StatusPill.signal('在线'),
-      'OFFLINE' => const StatusPill.neutral('离线'),
-      _ => const StatusPill.neutral('未检测'),
+      'ONLINE' => StatusPill.signal(l10n.presenceOnline),
+      'OFFLINE' => StatusPill.neutral(l10n.presenceOffline),
+      _ => StatusPill.neutral(l10n.presenceUnchecked),
     };
   }
 
-  static String _remoteTrustText(String raw, bool enabled) {
-    if (!enabled) return '未知';
+  static String _remoteTrustText(AppLocalizations l10n, String raw, bool enabled) {
+    if (!enabled) return l10n.remoteUnknown;
     return switch (raw) {
-      'TRUSTED' => '已信任本机',
-      'NOT_TRUSTED' || 'UNTRUSTED' => '未信任本机',
-      _ => '未知',
+      'TRUSTED' => l10n.remoteTrusted,
+      'NOT_TRUSTED' || 'UNTRUSTED' => l10n.remoteUntrusted,
+      _ => l10n.remoteUnknown,
     };
   }
 
-  static String _trustSummary(bool local, String remote, bool enabled) {
+  static String _trustSummary(AppLocalizations l10n, bool local, String remote, bool enabled) {
     final effectiveRemote = enabled ? remote : 'UNKNOWN';
-    if (local && effectiveRemote == 'TRUSTED') return '双方均已确认信任';
+    if (local && effectiveRemote == 'TRUSTED') return l10n.trustSummaryMutual;
     if (local && (effectiveRemote == 'NOT_TRUSTED' || effectiveRemote == 'UNTRUSTED')) {
-      return '本机已信任，等待对方确认';
+      return l10n.trustSummaryLocalOnly;
     }
-    if (local) return '本机已信任，对方信任状态未知';
-    if (effectiveRemote == 'TRUSTED') return '对方已信任本机，本机尚未开启信任';
-    return '本机未信任该设备，不会同步文件';
+    if (local) return l10n.trustSummaryLocalUnknownRemote;
+    if (effectiveRemote == 'TRUSTED') return l10n.trustSummaryRemoteOnly;
+    return l10n.trustSummaryNeither;
   }
 }
 
@@ -580,15 +598,16 @@ final class ConflictsPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     if (controller.selectedGroup == null) {
-      return const _SelectGroupPlaceholder(message: '请先选择或创建一个同步组以查看冲突记录。');
+      return _SelectGroupPlaceholder(message: l10n.conflictsSelectGroupHint);
     }
     final conflicts = controller.conflicts;
     if (conflicts.isEmpty) {
-      return const _QuietEmptyState(
+      return _QuietEmptyState(
         icon: Icons.verified_outlined,
-        title: '当前同步组没有未处理的冲突',
-        description: '当两台设备同时修改同一文件时，系统会自动保留冲突副本并在此列出，供你决定保留哪一版。',
+        title: l10n.conflictsEmptyTitle,
+        description: l10n.conflictsEmptyDesc,
       );
     }
 
@@ -601,18 +620,23 @@ final class ConflictsPanel extends StatelessWidget {
         final conflictId = item['id'] as String;
         final path = item['path'] as String;
         final copyPath = item['copyPath'] as String?;
-        final detectedAt = _formatIsoTime(item['detectedAt'] as String?);
+        final detectedAt = _formatIsoTime(item['detectedAt'] as String?, l10n.timeUnknown);
         return BenchSurface(
           topAccent: AppPalette.crimson,
           padding: const EdgeInsets.all(18),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: 10,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  const StatusPill.crimson('待处理冲突'),
-                  const SizedBox(width: 10),
-                  Text('发现时间：$detectedAt', style: Theme.of(context).textTheme.bodySmall),
+                  StatusPill.crimson(l10n.conflictBadgeOpen),
+                  Text(
+                    l10n.conflictDetectedAt(detectedAt),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -623,7 +647,7 @@ final class ConflictsPanel extends StatelessWidget {
               if (copyPath != null) ...[
                 const SizedBox(height: 6),
                 Text(
-                  '本地冲突副本：$copyPath',
+                  l10n.conflictLocalCopy(copyPath),
                   style: AppTypography.mono(size: 12.5, color: AppPalette.muted),
                 ),
               ],
@@ -637,21 +661,21 @@ final class ConflictsPanel extends StatelessWidget {
                         ? null
                         : () =>
                             controller.resolveConflict(conflictId, ConflictResolution.keepLocal),
-                    child: const Text('保留本地'),
+                    child: Text(l10n.actionKeepLocal),
                   ),
                   OutlinedButton(
                     onPressed: controller.busy
                         ? null
                         : () =>
                             controller.resolveConflict(conflictId, ConflictResolution.keepRemote),
-                    child: const Text('保留远端'),
+                    child: Text(l10n.actionKeepRemote),
                   ),
                   TextButton(
                     onPressed: controller.busy
                         ? null
                         : () =>
                             controller.resolveConflict(conflictId, ConflictResolution.keepBoth),
-                    child: const Text('保留两份'),
+                    child: Text(l10n.actionKeepBoth),
                   ),
                 ],
               ),
@@ -678,16 +702,17 @@ final class _HistoryPanelState extends State<HistoryPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final ctrl = widget.controller;
     if (ctrl.selectedGroup == null) {
-      return const _SelectGroupPlaceholder(message: '请先选择或创建一个同步组以查看文件版本历史。');
+      return _SelectGroupPlaceholder(message: l10n.historySelectGroupHint);
     }
     final items = ctrl.historyItems;
     if (items.isEmpty) {
-      return const _QuietEmptyState(
+      return _QuietEmptyState(
         icon: Icons.history,
-        title: '暂无已索引的文件版本',
-        description: '回到「概览与设备」点击“立即同步”扫描本地根目录后，文件快照会自动记录到 CAS 版本库。',
+        title: l10n.historyEmptyTitle,
+        description: l10n.historyEmptyDesc,
       );
     }
 
@@ -740,7 +765,7 @@ final class _HistoryPanelState extends State<HistoryPanel> {
                         color: AppPalette.surfaceSubtle,
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
                         child: Text(
-                          '已追踪文件 (${items.length})',
+                          l10n.historyTrackedFiles(items.length),
                           style: const TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
@@ -808,7 +833,7 @@ final class _HistoryPanelState extends State<HistoryPanel> {
                         color: AppPalette.surfaceSubtle,
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
                         child: Text(
-                          'CAS 历史快照：$selectedPath',
+                          l10n.historySnapshotsHeader(selectedPath),
                           style: AppTypography.mono(
                             size: 12.5,
                             weight: FontWeight.w600,
@@ -821,10 +846,10 @@ final class _HistoryPanelState extends State<HistoryPanel> {
                       const Divider(height: 1),
                       Expanded(
                         child: versions.isEmpty
-                            ? const Center(
+                            ? Center(
                                 child: Text(
-                                  '该文件尚无历史快照。',
-                                  style: TextStyle(color: AppPalette.muted),
+                                  l10n.historyNoSnapshots,
+                                  style: const TextStyle(color: AppPalette.muted),
                                 ),
                               )
                             : ListView.separated(
@@ -859,13 +884,21 @@ final class _HistoryPanelState extends State<HistoryPanel> {
                                                   ),
                                                   if (isLatest) ...[
                                                     const SizedBox(width: 8),
-                                                    const StatusPill.signal('当前版本', showDot: false),
+                                                    StatusPill.signal(
+                                                      l10n.historyCurrentVersion,
+                                                      showDot: false,
+                                                    ),
                                                   ],
                                                 ],
                                               ),
                                               const SizedBox(height: 4),
                                               Text(
-                                                '记录时间：${_formatIsoTime(v['createdAt'] as String?)}',
+                                                l10n.historyRecordedAt(
+                                                  _formatIsoTime(
+                                                    v['createdAt'] as String?,
+                                                    l10n.timeUnknown,
+                                                  ),
+                                                ),
                                                 style: Theme.of(context).textTheme.bodySmall,
                                               ),
                                             ],
@@ -875,9 +908,10 @@ final class _HistoryPanelState extends State<HistoryPanel> {
                                         OutlinedButton.icon(
                                           onPressed: ctrl.busy
                                               ? null
-                                              : () => ctrl.restoreVersion(validSelection, versionId),
+                                              : () =>
+                                                  ctrl.restoreVersion(validSelection, versionId),
                                           icon: const Icon(Icons.restore, size: 16),
-                                          label: const Text('恢复此版本'),
+                                          label: Text(l10n.actionRestoreVersion),
                                         ),
                                       ],
                                     ),
@@ -897,6 +931,7 @@ final class _HistoryPanelState extends State<HistoryPanel> {
   }
 
   Future<void> _showVersionsSheet(BuildContext context, String itemId, String path) async {
+    final l10n = AppLocalizations.of(context)!;
     final versions = widget.controller.versionsOf(itemId);
     await showModalBottomSheet<void>(
       context: context,
@@ -908,12 +943,15 @@ final class _HistoryPanelState extends State<HistoryPanel> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('历史版本：$path', style: AppTypography.mono(size: 14, weight: FontWeight.w600)),
+            Text(
+              l10n.historySheetTitle(path),
+              style: AppTypography.mono(size: 14, weight: FontWeight.w600),
+            ),
             const SizedBox(height: 12),
             if (versions.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
-                child: Text('该文件尚无历史快照。'),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Text(l10n.historyNoSnapshots),
               )
             else
               Flexible(
@@ -930,13 +968,17 @@ final class _HistoryPanelState extends State<HistoryPanel> {
                         _formatBytes((v['size'] as int?) ?? 0),
                         style: AppTypography.mono(size: 13.5, weight: FontWeight.w600),
                       ),
-                      subtitle: Text('记录时间：${_formatIsoTime(v['createdAt'] as String?)}'),
+                      subtitle: Text(
+                        l10n.historyRecordedAt(
+                          _formatIsoTime(v['createdAt'] as String?, l10n.timeUnknown),
+                        ),
+                      ),
                       trailing: OutlinedButton(
                         onPressed: () async {
                           Navigator.pop(ctx);
                           await widget.controller.restoreVersion(itemId, versionId);
                         },
-                        child: const Text('恢复此版本'),
+                        child: Text(l10n.actionRestoreVersion),
                       ),
                     );
                   },
@@ -949,7 +991,7 @@ final class _HistoryPanelState extends State<HistoryPanel> {
   }
 }
 
-/// 同步触发规则面板（目录变更 + 定时闹钟），顶栏内置“添加规则”按钮，避免悬浮按钮遮挡列表。
+/// 同步触发规则面板（目录变更 + 定时闹钟）。
 final class RulesPanel extends StatelessWidget {
   final AppController controller;
 
@@ -957,8 +999,9 @@ final class RulesPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     if (controller.selectedGroup == null) {
-      return const _SelectGroupPlaceholder(message: '请先选择或创建一个同步组以配置同步规则。');
+      return _SelectGroupPlaceholder(message: l10n.rulesSelectGroupHint);
     }
     final rules = controller.rules;
 
@@ -971,11 +1014,13 @@ final class RulesPanel extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('自动触发规则 (${rules.length})',
-                      style: Theme.of(context).textTheme.titleMedium),
+                  Text(
+                    l10n.rulesHeader(rules.length),
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                   const SizedBox(height: 2),
                   Text(
-                    '支持目录文件变更防抖触发，或按周与固定时间定时同步。',
+                    l10n.rulesSubtitle,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -985,17 +1030,17 @@ final class RulesPanel extends StatelessWidget {
             FilledButton.icon(
               onPressed: controller.busy ? null : () => _showAddRuleDialog(context),
               icon: const Icon(Icons.add, size: 17),
-              label: const Text('添加规则'),
+              label: Text(l10n.actionAddRule),
             ),
           ],
         ),
         const SizedBox(height: 14),
         if (rules.isEmpty)
-          const BenchSurface(
-            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+          BenchSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
             child: Text(
-              '尚未配置自动触发规则，可点击右上角“添加规则”启用目录监听或定时闹钟。',
-              style: TextStyle(color: AppPalette.muted),
+              l10n.rulesEmptyHint,
+              style: const TextStyle(color: AppPalette.muted),
             ),
           )
         else
@@ -1045,8 +1090,11 @@ final class _RuleRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final isDirectory = rule['kind'] == 'directory';
     final enabled = rule['enabled'] == true;
+    final title = _localizeRuleTitle(l10n, rule);
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
       child: Row(
@@ -1070,12 +1118,12 @@ final class _RuleRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  rule['readable'] as String,
+                  title,
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  isDirectory ? '目录变更触发' : '定时闹钟触发',
+                  isDirectory ? l10n.ruleDirectoryKind : l10n.ruleAlarmKind,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
@@ -1084,7 +1132,7 @@ final class _RuleRow extends StatelessWidget {
           Switch(value: enabled, onChanged: busy ? null : onToggle),
           const SizedBox(width: 4),
           IconButton(
-            tooltip: '删除规则',
+            tooltip: l10n.tooltipDeleteRule,
             icon: const Icon(Icons.delete_outline, size: 19, color: AppPalette.muted),
             onPressed: busy ? null : onDelete,
           ),
@@ -1092,9 +1140,35 @@ final class _RuleRow extends StatelessWidget {
       ),
     );
   }
+
+  static String _localizeRuleTitle(AppLocalizations l10n, Map<String, Object?> rule) {
+    if (rule['kind'] == 'directory') return l10n.ruleDirectoryDesc;
+    final cfg = rule['config'];
+    if (cfg is Map<String, Object?>) {
+      final rawDays = (cfg['days'] as List?)?.cast<String>() ?? const [];
+      final mappedDays = rawDays.map((d) => _weekdayLabel(l10n, d)).join(', ');
+      final time = (cfg['time'] as String?) ?? '';
+      final zone = (cfg['zone'] as String?) ?? '';
+      if (mappedDays.isNotEmpty && time.isNotEmpty) {
+        return l10n.ruleAlarmDesc(mappedDays, time, zone);
+      }
+    }
+    return (rule['readable'] as String?) ?? l10n.ruleAlarmKind;
+  }
+
+  static String _weekdayLabel(AppLocalizations l10n, String code) => switch (code.toUpperCase()) {
+        'MONDAY' => l10n.weekdayMon,
+        'TUESDAY' => l10n.weekdayTue,
+        'WEDNESDAY' => l10n.weekdayWed,
+        'THURSDAY' => l10n.weekdayThu,
+        'FRIDAY' => l10n.weekdayFri,
+        'SATURDAY' => l10n.weekdaySat,
+        'SUNDAY' => l10n.weekdaySun,
+        _ => code,
+      };
 }
 
-/// 节点规格与本机设置面板（含本地回环 HTTP 演示地址）。
+/// 节点规格、显示语言与本机设置面板（含本地回环 HTTP 演示地址）。
 final class SettingsPanel extends StatelessWidget {
   final AppController controller;
 
@@ -1102,6 +1176,7 @@ final class SettingsPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final status = controller.nodeStatus ?? const {};
     final httpOrigin = controller.managementHttpOrigin;
     final fingerprint = (status['fingerprint'] as String?) ?? '-';
@@ -1114,26 +1189,67 @@ final class SettingsPanel extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('本机节点身份', style: Theme.of(context).textTheme.titleMedium),
+              Text(l10n.settingsAppearanceTitle, style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 6),
+              Text(l10n.settingsLanguageDesc, style: Theme.of(context).textTheme.bodySmall),
               const SizedBox(height: 14),
-              _SpecRow(label: '节点名称', value: '${status['displayName'] ?? '-'}'),
+              Wrap(
+                spacing: 16,
+                runSpacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 124,
+                    child: Text(
+                      l10n.settingsLanguageLabel,
+                      style: const TextStyle(fontSize: 13, color: AppPalette.muted),
+                    ),
+                  ),
+                  SegmentedButton<AppLanguage>(
+                    key: const Key('settings_language_selector'),
+                    segments: [
+                      ButtonSegment(value: AppLanguage.system, label: Text(l10n.langSystem)),
+                      ButtonSegment(value: AppLanguage.zh, label: Text(l10n.langZh)),
+                      ButtonSegment(value: AppLanguage.en, label: Text(l10n.langEn)),
+                    ],
+                    selected: {controller.language},
+                    onSelectionChanged: (next) => controller.setLanguage(next.first),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        BenchSurface(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.settingsNodeIdentityTitle, style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 14),
+              _SpecRow(label: l10n.settingsNodeName, value: '${status['displayName'] ?? '-'}'),
               const Divider(height: 20),
-              _SpecRow(label: 'Node ID', value: '${status['nodeId'] ?? '-'}', mono: true),
-              const Divider(height: 20),
-              _SpecRow(label: 'Device ID', value: '${status['deviceId'] ?? '-'}', mono: true),
-              const Divider(height: 20),
-              _SpecRow(label: '局域网同步端口', value: '${status['port'] ?? '-'}', mono: true),
+              _SpecRow(label: l10n.settingsNodeId, value: '${status['nodeId'] ?? '-'}', mono: true),
               const Divider(height: 20),
               _SpecRow(
-                label: 'TLS 证书指纹',
+                label: l10n.settingsDeviceId,
+                value: '${status['deviceId'] ?? '-'}',
+                mono: true,
+              ),
+              const Divider(height: 20),
+              _SpecRow(label: l10n.settingsSyncPort, value: '${status['port'] ?? '-'}', mono: true),
+              const Divider(height: 20),
+              _SpecRow(
+                label: l10n.settingsTlsFingerprint,
                 value: fingerprint,
                 mono: true,
                 trailing: IconButton(
-                  tooltip: '复制证书指纹',
+                  tooltip: l10n.tooltipCopyFingerprint,
                   onPressed: () {
                     Clipboard.setData(ClipboardData(text: fingerprint));
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('已复制证书指纹')),
+                      SnackBar(content: Text(l10n.snackbarFingerprintCopied)),
                     );
                   },
                   icon: const Icon(Icons.copy, size: 17),
@@ -1148,38 +1264,38 @@ final class SettingsPanel extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('数据存储与 Web 演示端联调', style: Theme.of(context).textTheme.titleMedium),
+              Text(l10n.settingsStorageTitle, style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 14),
               _SpecRow(
-                label: '本地数据目录',
+                label: l10n.settingsDataDir,
                 value: controller.dataDirPath,
                 mono: true,
                 trailing: OutlinedButton.icon(
                   onPressed: controller.openDataDir,
                   icon: const Icon(Icons.folder_open_outlined, size: 16),
-                  label: const Text('打开目录'),
+                  label: Text(l10n.actionOpenDir),
                 ),
               ),
               if (httpOrigin != null) ...[
                 const Divider(height: 24),
                 _SpecRow(
-                  label: '本地管理 HTTP 服务',
+                  label: l10n.settingsLocalHttp,
                   value: httpOrigin.toString(),
                   mono: true,
                   trailing: OutlinedButton.icon(
                     onPressed: () {
                       Clipboard.setData(ClipboardData(text: httpOrigin.toString()));
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('已复制本地管理服务地址')),
+                        SnackBar(content: Text(l10n.snackbarHttpOriginCopied)),
                       );
                     },
                     icon: const Icon(Icons.copy, size: 16),
-                    label: const Text('复制地址'),
+                    label: Text(l10n.actionCopyAddress),
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '该地址仅绑定本机回环 127.0.0.1，用于连接标准 Vue 3 课程设计演示端。',
+                  l10n.settingsLocalHttpDesc,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
@@ -1286,7 +1402,7 @@ final class _SpecRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           SizedBox(
-            width: 140,
+            width: 148,
             child: Text(
               label,
               style: const TextStyle(fontSize: 13, color: AppPalette.muted),
@@ -1315,62 +1431,65 @@ final class _ZeroGroupEmptyState extends StatelessWidget {
   const _ZeroGroupEmptyState({this.onCreateGroup, this.onJoinGroup});
 
   @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: BenchSurface(
-              padding: const EdgeInsets.all(28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: AppPalette.cobaltSoft,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Icon(Icons.folder_shared_outlined, color: AppPalette.cobalt),
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: BenchSurface(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: AppPalette.cobaltSoft,
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                  const SizedBox(height: 16),
-                  Text('尚未配置同步组', style: Theme.of(context).textTheme.titleLarge),
-                  const SizedBox(height: 8),
-                  Text(
-                    '每个同步组绑定本机一个独立根目录，并生成 8 位组 ID。你可以新建一个同步组，或输入另一台设备的组 ID 加入同步。',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: AppPalette.muted,
+                  child: const Icon(Icons.folder_shared_outlined, color: AppPalette.cobalt),
+                ),
+                const SizedBox(height: 16),
+                Text(l10n.emptyZeroGroupsTitle, style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 8),
+                Text(
+                  l10n.emptyZeroGroupsDesc,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: AppPalette.muted,
+                      ),
+                ),
+                if (onCreateGroup != null || onJoinGroup != null) ...[
+                  const SizedBox(height: 20),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      if (onCreateGroup != null)
+                        FilledButton.icon(
+                          onPressed: onCreateGroup,
+                          icon: const Icon(Icons.add, size: 17),
+                          label: Text(l10n.actionCreateGroup),
                         ),
+                      if (onJoinGroup != null)
+                        OutlinedButton.icon(
+                          onPressed: onJoinGroup,
+                          icon: const Icon(Icons.group_add_outlined, size: 17),
+                          label: Text(l10n.actionJoinGroup),
+                        ),
+                    ],
                   ),
-                  if (onCreateGroup != null || onJoinGroup != null) ...[
-                    const SizedBox(height: 20),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 8,
-                      children: [
-                        if (onCreateGroup != null)
-                          FilledButton.icon(
-                            onPressed: onCreateGroup,
-                            icon: const Icon(Icons.add, size: 17),
-                            label: const Text('新建同步组'),
-                          ),
-                        if (onJoinGroup != null)
-                          OutlinedButton.icon(
-                            onPressed: onJoinGroup,
-                            icon: const Icon(Icons.group_add_outlined, size: 17),
-                            label: const Text('加入已有组'),
-                          ),
-                      ],
-                    ),
-                  ],
                 ],
-              ),
+              ],
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 final class _SelectGroupPlaceholder extends StatelessWidget {
@@ -1458,24 +1577,27 @@ final class _SingleTextDialogState extends State<_SingleTextDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: Text(widget.title),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 340),
-          child: TextField(
-            controller: _ctrl,
-            style: widget.mono ? AppTypography.mono(size: 13) : null,
-            decoration: InputDecoration(labelText: widget.label),
-          ),
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    return AlertDialog(
+      title: Text(widget.title),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 340),
+        child: TextField(
+          controller: _ctrl,
+          style: widget.mono ? AppTypography.mono(size: 13) : null,
+          decoration: InputDecoration(labelText: widget.label),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, _ctrl.text),
-            child: Text(widget.confirmText),
-          ),
-        ],
-      );
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.actionCancel)),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _ctrl.text),
+          child: Text(widget.confirmText),
+        ),
+      ],
+    );
+  }
 }
 
 final class _AddRuleDialog extends StatefulWidget {
@@ -1490,16 +1612,6 @@ final class _AddRuleDialogState extends State<_AddRuleDialog> {
   final _timeCtrl = TextEditingController(text: '23:00');
   final Set<String> _selectedDays = {'MONDAY', 'WEDNESDAY', 'FRIDAY'};
 
-  static const _dayLabels = {
-    'MONDAY': '周一',
-    'TUESDAY': '周二',
-    'WEDNESDAY': '周三',
-    'THURSDAY': '周四',
-    'FRIDAY': '周五',
-    'SATURDAY': '周六',
-    'SUNDAY': '周日',
-  };
-
   @override
   void dispose() {
     _timeCtrl.dispose();
@@ -1507,69 +1619,82 @@ final class _AddRuleDialogState extends State<_AddRuleDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('新增同步触发规则'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 360),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: 'directory', label: Text('目录变更')),
-                  ButtonSegment(value: 'alarm', label: Text('定时闹钟')),
-                ],
-                selected: {_mode},
-                onSelectionChanged: (next) => setState(() => _mode = next.first),
-              ),
-              if (_mode == 'alarm') ...[
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _timeCtrl,
-                  style: AppTypography.mono(size: 13.5),
-                  decoration: const InputDecoration(labelText: '触发时间 (HH:mm)'),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: _dayLabels.entries.map((entry) {
-                    final selected = _selectedDays.contains(entry.key);
-                    return FilterChip(
-                      label: Text(entry.value),
-                      selected: selected,
-                      onSelected: (v) => setState(() {
-                        if (v) {
-                          _selectedDays.add(entry.key);
-                        } else if (_selectedDays.length > 1) {
-                          _selectedDays.remove(entry.key);
-                        }
-                      }),
-                    );
-                  }).toList(),
-                ),
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final dayLabels = {
+      'MONDAY': l10n.weekdayMon,
+      'TUESDAY': l10n.weekdayTue,
+      'WEDNESDAY': l10n.weekdayWed,
+      'THURSDAY': l10n.weekdayThu,
+      'FRIDAY': l10n.weekdayFri,
+      'SATURDAY': l10n.weekdaySat,
+      'SUNDAY': l10n.weekdaySun,
+    };
+
+    return AlertDialog(
+      title: Text(l10n.dialogAddRuleTitle),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 360),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SegmentedButton<String>(
+              segments: [
+                ButtonSegment(value: 'directory', label: Text(l10n.ruleSegmentDirectory)),
+                ButtonSegment(value: 'alarm', label: Text(l10n.ruleSegmentAlarm)),
               ],
+              selected: {_mode},
+              onSelectionChanged: (next) => setState(() => _mode = next.first),
+            ),
+            if (_mode == 'alarm') ...[
+              const SizedBox(height: 16),
+              TextField(
+                controller: _timeCtrl,
+                style: AppTypography.mono(size: 13.5),
+                decoration: InputDecoration(labelText: l10n.fieldAlarmTimeLabel),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: dayLabels.entries.map((entry) {
+                  final selected = _selectedDays.contains(entry.key);
+                  return FilterChip(
+                    label: Text(entry.value),
+                    selected: selected,
+                    onSelected: (v) => setState(() {
+                      if (v) {
+                        _selectedDays.add(entry.key);
+                      } else if (_selectedDays.length > 1) {
+                        _selectedDays.remove(entry.key);
+                      }
+                    }),
+                  );
+                }).toList(),
+              ),
             ],
-          ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
-          FilledButton(
-            onPressed: () {
-              final TriggerConfig config = _mode == 'directory'
-                  ? const DirectoryTriggerConfig()
-                  : AlarmTriggerConfig(
-                      days: _selectedDays,
-                      time: _timeCtrl.text.trim(),
-                      zone: DateTime.now().timeZoneName,
-                    );
-              Navigator.pop(context, config);
-            },
-            child: const Text('添加规则'),
-          ),
-        ],
-      );
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.actionCancel)),
+        FilledButton(
+          onPressed: () {
+            final TriggerConfig config = _mode == 'directory'
+                ? const DirectoryTriggerConfig()
+                : AlarmTriggerConfig(
+                    days: _selectedDays,
+                    time: _timeCtrl.text.trim(),
+                    zone: DateTime.now().timeZoneName,
+                  );
+            Navigator.pop(context, config);
+          },
+          child: Text(l10n.actionAddRule),
+        ),
+      ],
+    );
+  }
 }
 
 String _formatBytes(int bytes) {
@@ -1578,8 +1703,8 @@ String _formatBytes(int bytes) {
   return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
 }
 
-String _formatIsoTime(String? iso) {
-  if (iso == null || iso.isEmpty) return '时间未知';
+String _formatIsoTime(String? iso, String unknownLabel) {
+  if (iso == null || iso.isEmpty) return unknownLabel;
   final dt = DateTime.tryParse(iso)?.toLocal();
   if (dt == null) return iso;
   String two(int n) => n.toString().padLeft(2, '0');

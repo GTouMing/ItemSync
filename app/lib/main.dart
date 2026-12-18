@@ -5,8 +5,10 @@ import 'package:itemsync_core/itemsync_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'l10n/generated/app_localizations.dart';
 import 'platform/android_platform_bridge.dart';
 import 'state/app_controller.dart';
+import 'state/locale_preference.dart';
 import 'ui/design_tokens.dart';
 import 'ui/home_shell.dart';
 import 'ui/lock_screen.dart';
@@ -39,7 +41,7 @@ Future<Directory> _resolveDataDir() async {
       lastError = err;
     }
   }
-  throw lastError ?? const FileSystemException('无法创建 ItemSync 数据目录');
+  throw lastError ?? const FileSystemException('Unable to create ItemSync data directory');
 }
 
 Future<void> main() async {
@@ -68,9 +70,11 @@ Future<void> main() async {
       await AndroidPlatformBridge.startForegroundSync();
     }
 
+    final localeStore = FileLocalePreferenceStore(File(p.join(dataDir.path, 'locale.txt')));
     final controller = AppController(
       backend: backend,
       managementHttpOrigin: managementOrigin,
+      localeStore: localeStore,
     );
 
     runApp(ItemSyncApp(controller: controller));
@@ -86,13 +90,16 @@ final class ItemSyncApp extends StatelessWidget {
   const ItemSyncApp({super.key, required this.controller});
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-        title: 'ItemSync',
-        debugShowCheckedModeBanner: false,
-        theme: buildItemSyncTheme(),
-        home: ListenableBuilder(
-          listenable: controller,
-          builder: (context, _) => controller.unlocked
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) => MaterialApp(
+          onGenerateTitle: (ctx) => AppLocalizations.of(ctx)?.appTitle ?? 'ItemSync',
+          debugShowCheckedModeBanner: false,
+          theme: buildItemSyncTheme(),
+          locale: controller.locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: controller.unlocked
               ? HomeShell(controller: controller)
               : LockScreen(controller: controller),
         ),
@@ -108,30 +115,38 @@ final class _StartupErrorApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: 'ItemSync',
         debugShowCheckedModeBanner: false,
-        home: Scaffold(
-          body: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Card(
-                margin: const EdgeInsets.all(24),
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'ItemSync 启动失败',
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+        theme: buildItemSyncTheme(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (ctx) {
+            final l10n = AppLocalizations.of(ctx);
+            return Scaffold(
+              body: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: Card(
+                    margin: const EdgeInsets.all(24),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            l10n?.startupFailedTitle ?? 'ItemSync Failed to Start',
+                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 12),
+                          SelectableText(error),
+                        ],
                       ),
-                      const SizedBox(height: 12),
-                      SelectableText(error),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       );
 }
