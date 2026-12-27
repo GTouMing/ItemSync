@@ -50,3 +50,6 @@ app/.flutter-plugins-dependencies
 
 ### Mac OS ###
 .DS_Store
+
+### 课程设计交付文档（仅本地保留，不提交） ###
+/docs/课程设计/
