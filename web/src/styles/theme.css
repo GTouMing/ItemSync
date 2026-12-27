@@ -1,3 +1,22 @@
+/*
+ * ItemSync Web 控制台全局主题样式。
+ *
+ * 视觉方向沿用桌面端纸白与铜棕基调：
+ * - 页面底色使用 paper，卡片使用更亮的 surface / surface-raised 形成层级；
+ * - 强调色统一使用 copper，只用于主动作、选中态与焦点环；
+ * - 成功、警告、危险分别使用 success / warning / danger 语义色及其浅色底；
+ * - 字体区分展示标题（serif）、正文（sans）与等宽数据（mono）。
+ *
+ * 本文件只放全局变量与通用原子样式；组件专属布局放在各 SFC 的 scoped style 中。
+ */
+
+/*
+ * 设计变量：颜色、字体与基础排版统一从这里取值。
+ *
+ * 颜色命名按用途而非色相组织（paper/surface 为层级底色，ink/muted 为文字，
+ * line 为结构边线，copper 为唯一强调色，success/warning/danger 为状态语义色），
+ * 便于组件语义化引用并避免在组件中出现魔法色值。
+ */
 :root {
   color-scheme: light;
   --paper: #f1ede4;
@@ -18,18 +37,20 @@
   --warning-wash: #f5ead4;
   --danger: #9d352c;
   --danger-wash: #f3e3df;
-  --sans: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
-  --serif: "Iowan Old Style", "Palatino Linotype", "Noto Serif SC", "Songti SC", serif;
-  --mono: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  --sans: 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  --serif: 'Iowan Old Style', 'Palatino Linotype', 'Noto Serif SC', 'Songti SC', serif;
+  --mono: 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
   font: 15px/1.55 var(--sans);
   color: var(--ink);
   background: var(--paper);
 }
 
+/* 统一盒模型，避免组件内再次声明 width/padding 计算差异 */
 * {
   box-sizing: border-box;
 }
 
+/* 页面基础画布：限制最小宽度与最小视口高度，移动端可正常横向滚动 */
 body {
   margin: 0;
   min-width: 320px;
@@ -38,25 +59,43 @@ body {
   color: var(--ink);
 }
 
-h1, h2, h3, p {
+/* 标题与段落去除浏览器默认外边距，由布局容器控制间距 */
+h1,
+h2,
+h3,
+p {
   margin: 0;
 }
 
-h1, h2, h3 {
+/* 一级至三级标题使用衬线字体，形成与正文的层级区分 */
+h1,
+h2,
+h3 {
   font-family: var(--serif);
   font-weight: 600;
 }
 
-code, .mono {
+/* 等宽字体用于组 ID、路径、指纹等需要逐字符辨认的数据 */
+code,
+.mono {
   font-family: var(--mono);
   font-size: 0.9em;
 }
 
-button, input, select {
+/* 表单控件继承页面字体与文字颜色 */
+button,
+input,
+select {
   font: inherit;
   color: inherit;
 }
 
+/*
+ * 通用按钮：统一高度、边框、圆角与图标/文字间距。
+ *
+ * 默认按钮为描边浅底样式；可叠加 `.primary`（主操作）、`.danger`（破坏性操作）
+ * 两个语义变体；所有按钮支持禁用状态与键盘焦点环。
+ */
 button {
   min-height: 36px;
   padding: 6px 12px;
@@ -72,39 +111,46 @@ button {
   font-weight: 600;
 }
 
+/* 可交互按钮悬停反馈 */
 button:hover:not(:disabled) {
   border-color: var(--ink);
   background: var(--paper);
 }
 
+/* 禁用状态降低透明度并显示禁止光标，明确不可点击 */
 button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
+/* 主操作按钮使用铜棕实心背景 */
 button.primary {
   background: var(--copper);
   border-color: var(--copper);
   color: #fffaf2;
 }
 
+/* 主按钮悬停加深 */
 button.primary:hover:not(:disabled) {
   background: var(--copper-dark);
   border-color: var(--copper-dark);
 }
 
+/* 危险操作按钮使用红色文字与边框 */
 button.danger {
   color: var(--danger);
   border-color: var(--danger);
 }
 
+/* 危险按钮悬停使用浅红底提示破坏性操作 */
 button.danger:hover:not(:disabled) {
   background: var(--danger-wash);
 }
 
-input[type="text"],
-input[type="password"],
-input[type="time"] {
+/* 文本、密码与时间输入框共享统一样式 */
+input[type='text'],
+input[type='password'],
+input[type='time'] {
   width: 100%;
   min-height: 38px;
   padding: 7px 10px;
@@ -113,12 +159,14 @@ input[type="time"] {
   background: var(--surface-raised);
 }
 
+/* 键盘焦点环使用铜棕强调色，保证可访问性与可见焦点 */
 input:focus-visible,
 button:focus-visible {
   outline: 2px solid var(--copper);
   outline-offset: 2px;
 }
 
+/* 通用卡片容器：所有面板内容区块的基础外框 */
 .card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -126,6 +174,12 @@ button:focus-visible {
   padding: 16px;
 }
 
+/*
+ * 通用状态徽章：圆角胶囊展示启用/停用、在线/离线等状态。
+ *
+ * 默认灰底表示中性信息；`.ok` 成功、`.warn` 警告、`.danger` 危险三个变体
+ * 分别用于在线/信任、待处理、冲突/失败等语义，配合文本保证颜色不单独承载含义。
+ */
 .badge {
   display: inline-flex;
   align-items: center;
@@ -138,21 +192,30 @@ button:focus-visible {
   color: var(--ink-soft);
 }
 
+/* 成功/正常状态徽章 */
 .badge.ok {
   background: var(--success-wash);
   color: var(--success);
 }
 
+/* 警告或提示状态徽章 */
 .badge.warn {
   background: var(--warning-wash);
   color: var(--warning);
 }
 
+/* 危险或失败状态徽章 */
 .badge.danger {
   background: var(--danger-wash);
   color: var(--danger);
 }
 
+/*
+ * 通用反馈条布局：左侧文案、右侧关闭按钮。
+ *
+ * 页面顶部反馈与组件内联提示共用该结构；`.alert.error` 用于接口失败与校验错误，
+ * `.alert.info` 用于成功/状态提示，颜色由语义变量控制。
+ */
 .alert {
   padding: 10px 14px;
   border-radius: 3px;
@@ -163,19 +226,60 @@ button:focus-visible {
   gap: 12px;
 }
 
+/* 错误反馈条使用危险语义色 */
 .alert.error {
   background: var(--danger-wash);
   border-color: var(--danger);
   color: var(--danger);
 }
 
+/* 成功/提示反馈条使用成功语义色 */
 .alert.info {
   background: var(--success-wash);
   border-color: var(--success);
   color: var(--success);
 }
 
+/* 次要说明文本：统一字号与灰度，避免内容区块被强调色干扰 */
 .muted {
   color: var(--muted);
   font-size: 13px;
 }
+
+/*
+ * 主题与样式维护约定（课程设计答辩可参考）：
+ *
+ * 6. 代码质量配套：
+ *    - 样式文件与 SFC scoped style 均配合注释说明布局目的，避免仅靠类名猜测语义；
+ *    - 修改主题变量后需运行 `npm run build` 与页面回归，确认所有状态徽章与告警条合理；
+ *    - 新增组件时优先复用 `.card`、`.badge`、`.alert`、`.primary`、`.danger` 等通用类，
+ *      减少重复声明颜色与边框，保持全局视觉一致。
+ *
+ * 7. 布局兼容边界：
+ *    - 不使用固定像素锁死布局，长路径与长指纹通过 `.break` / ellipsis 处理；
+ *    - 桌面板与侧边栏在 820px 以下改为单栏，历史双栏在 760px 以下改为单栏；
+ *    - 所有图标按钮保留最小可点击面积，便于触屏设备操作。
+ *
+ * 1. 颜色只从 `:root` 变量取色，组件 scoped style 中不直接硬编码 hex 色值，
+ *    从而保证浅色主题、成功/警告/危险语义色在所有面板中保持一致。
+ *
+ * 2. 字号层级：
+ *    - 正文使用 15px/1.55 的无衬线字体；
+ *    - 卡片标题 h1–h3 使用衬线字体，强调展示层级；
+ *    - 表格数据、路径、组 ID 与证书指纹使用 `.mono` 等宽字体；
+ *    - 次要说明统一使用 `.muted` 13px，避免与主信息争夺注意力。
+ *
+ * 3. 状态反馈：
+ *    - 按钮主操作使用 `.primary`，破坏性操作使用 `.danger`；
+ *    - 状态徽章使用 `.badge` 搭配 `.ok` / `.warn` / `.danger` 三个语义变体；
+ *    - 顶部反馈条使用 `.alert.error` 与 `.alert.info`，与锁屏卡片及面板内联提示共用。
+ *
+ * 4. 交互与可访问性：
+ *    - 所有按钮与输入框统一提供 `:focus-visible` 铜棕焦点环；
+ *    - 禁用按钮降低透明度并显示 not-allowed，避免被误认为仍可点击；
+ *    - 输入框最小高度 38px、按钮最小高度 36px，满足触屏和鼠标操作的基本尺寸要求。
+ *
+ * 5. 响应式约定：
+ *    - 组件自身在 `@media (max-width: 820px)` 或更窄断点中把多栏布局降级为单栏；
+ *    - 全局仅保证最小宽度 320px，不锁死固定宽度，便于在答辩投影与手机浏览器上演示。
+ */
