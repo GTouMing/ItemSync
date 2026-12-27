@@ -10,6 +10,7 @@ export 'src/path/physical_path_resolver.dart';
 export 'src/runtime/item_sync_node.dart';
 export 'src/runtime/local_management_backend.dart';
 export 'src/runtime/node_config.dart';
+export 'src/security/node_identity.dart';
 export 'src/store/blob_store.dart';
 export 'src/store/metadata_store.dart';
 export 'src/sync/conflict_resolver.dart';

@@ -26,6 +26,74 @@ abstract final class FramePayloads {
     return decoded;
   }
 
+  /// 构造客户端身份证明的待签名消息（绑定服务端证书指纹、随机 challenge 与组 ID）。
+  static Uint8List buildAuthSignInput({
+    required String serverFingerprint,
+    required String challengeB64,
+    required GroupId groupId,
+  }) =>
+      Uint8List.fromList(
+        utf8.encode('itemsync-auth-v1\n$serverFingerprint\n$challengeB64\n${groupId.value}'),
+      );
+
+  static Uint8List encodeAuthChallenge({
+    required String nonceB64,
+    required String serverFingerprint,
+  }) =>
+      encodeJson({'nonce': nonceB64, 'serverFingerprint': serverFingerprint});
+
+  static ({String nonceB64, String serverFingerprint}) decodeAuthChallenge(Uint8List payload) {
+    final m = decodeJson(payload);
+    return (
+      nonceB64: _reqString(m, 'nonce'),
+      serverFingerprint: _reqString(m, 'serverFingerprint'),
+    );
+  }
+
+  static Uint8List encodeAuthProof({
+    required GroupId groupId,
+    required Uint8List certDer,
+    required Uint8List signatureDer,
+  }) =>
+      encodeJson({
+        'groupId': groupId.value,
+        'certDer': base64Encode(certDer),
+        'signature': base64Encode(signatureDer),
+      });
+
+  static ({GroupId groupId, Uint8List certDer, Uint8List signatureDer}) decodeAuthProof(
+    Uint8List payload,
+  ) {
+    final m = decodeJson(payload);
+    return (
+      groupId: GroupId.parse(_reqString(m, 'groupId')),
+      certDer: Uint8List.fromList(base64Decode(_reqString(m, 'certDer'))),
+      signatureDer: Uint8List.fromList(base64Decode(_reqString(m, 'signature'))),
+    );
+  }
+
+  static Uint8List encodeAuthResult({required bool ok, required bool trusted}) =>
+      encodeJson({'ok': ok, 'trusted': trusted});
+
+  static ({bool ok, bool trusted}) decodeAuthResult(Uint8List payload) {
+    final m = decodeJson(payload);
+    return (ok: _reqBool(m, 'ok'), trusted: _reqBool(m, 'trusted'));
+  }
+
+  static Uint8List encodeTrustStatusQuery(GroupId groupId) =>
+      encodeJson({'groupId': groupId.value});
+
+  static GroupId decodeTrustStatusQuery(Uint8List payload) =>
+      GroupId.parse(_reqString(decodeJson(payload), 'groupId'));
+
+  static Uint8List encodeTrustStatusReply({required GroupId groupId, required bool trusted}) =>
+      encodeJson({'groupId': groupId.value, 'trusted': trusted});
+
+  static ({GroupId groupId, bool trusted}) decodeTrustStatusReply(Uint8List payload) {
+    final m = decodeJson(payload);
+    return (groupId: GroupId.parse(_reqString(m, 'groupId')), trusted: _reqBool(m, 'trusted'));
+  }
+
   static Uint8List encodePing(int nonce) => encodeJson({'nonce': nonce});
   static int decodePing(Uint8List payload) => _reqInt(decodeJson(payload), 'nonce');
 
@@ -159,44 +227,6 @@ abstract final class FramePayloads {
       errorCode: rawErr == null
           ? null
           : ErrorCode.values.firstWhere((c) => c.name == rawErr, orElse: () => ErrorCode.unknown),
-    );
-  }
-
-  static Uint8List encodePairingStatusRequest(GroupId groupId) =>
-      encodeJson({'groupId': groupId.value});
-
-  static GroupId decodePairingStatusRequest(Uint8List payload) =>
-      GroupId.parse(_reqString(decodeJson(payload), 'groupId'));
-
-  static Uint8List encodePairingStatusResponse({
-    required GroupId groupId,
-    required NodeId nodeId,
-    required DeviceId deviceId,
-    required String fingerprint,
-    required bool trustsPeer,
-  }) =>
-      encodeJson({
-        'groupId': groupId.value,
-        'nodeId': nodeId.value,
-        'deviceId': deviceId.value,
-        'fingerprint': fingerprint,
-        'trustsPeer': trustsPeer,
-      });
-
-  static ({
-    GroupId groupId,
-    NodeId nodeId,
-    DeviceId deviceId,
-    String fingerprint,
-    bool trustsPeer,
-  }) decodePairingStatusResponse(Uint8List payload) {
-    final m = decodeJson(payload);
-    return (
-      groupId: GroupId.parse(_reqString(m, 'groupId')),
-      nodeId: NodeId(_reqString(m, 'nodeId')),
-      deviceId: DeviceId(_reqString(m, 'deviceId')),
-      fingerprint: _reqString(m, 'fingerprint'),
-      trustsPeer: _reqBool(m, 'trustsPeer'),
     );
   }
 

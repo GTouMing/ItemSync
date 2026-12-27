@@ -35,7 +35,7 @@ final class VersionHistoryService {
     PhysicalPathResolver? paths,
     DateTime Function()? clock,
   })  : paths = paths ?? PhysicalPathResolver.currentPlatform(),
-        _writer = LocalStateWriter(store, groupId, clock);
+        _writer = LocalStateWriter(store, groupId, clock, blobs);
 
   List<HistoryItemView> listItems() {
     final result = <HistoryItemView>[];

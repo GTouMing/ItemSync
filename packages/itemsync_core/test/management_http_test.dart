@@ -10,7 +10,6 @@ final class _FakeBackend implements ManagementBackend {
   final Map<String, List<ManagementDeviceRow>> _devices = {};
   final Map<String, List<Map<String, Object?>>> _rules = {};
   String? nextPickedDir = r'C:\SyncRoot';
-  bool autostartEnabled = false;
 
   @override
   bool get hasLocalPassword => _passwordHash != null;
@@ -180,16 +179,6 @@ final class _FakeBackend implements ManagementBackend {
   }
 
   @override
-  Future<Map<String, Object?>?> readAutostart() async =>
-      {'enabled': autostartEnabled, 'canEnable': true};
-
-  @override
-  Future<Map<String, Object?>?> updateAutostart(bool enabled) async {
-    autostartEnabled = enabled;
-    return {'enabled': autostartEnabled, 'canEnable': true};
-  }
-
-  @override
   String get dataDirPath => r'C:\ItemSyncData';
 
   @override
@@ -284,10 +273,31 @@ void main() {
       final del = await _post(client, origin, '/groups/$gid/delete', token: token);
       expect(del.status, 204);
 
-      // 锁屏撤销会话并拒绝新解锁（423）
-      server.setDesktopActive(false);
+      // 支持 JSON 直传目录路径建组与改根（无需 /root/pick）
+      final directCreate = await _post(
+        client,
+        origin,
+        '/groups/create',
+        body: jsonEncode({'name': 'DirectGroup', 'rootPath': r'D:\DirectRoot'}),
+        token: token,
+      );
+      expect(directCreate.status, 200);
+      final directGid = directCreate.body;
+
+      final directRoot = await _post(
+        client,
+        origin,
+        '/groups/$directGid/root',
+        body: r'D:\DirectRoot2',
+        token: token,
+      );
+      expect(directRoot.status, 200);
+      expect(jsonDecode(directRoot.body)['root'], r'D:\DirectRoot2');
+
+      // 主动撤销全部会话后令牌立即失效，可重新解锁
+      server.revokeAll();
       expect((await _post(client, origin, '/groups', token: token)).status, 401);
-      expect((await _post(client, origin, '/unlock', body: 'pass123')).status, 423);
+      expect((await _post(client, origin, '/unlock', body: 'pass123')).status, 200);
     } finally {
       client.close(force: true);
       await server.close();

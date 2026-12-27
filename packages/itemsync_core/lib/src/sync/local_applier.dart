@@ -26,6 +26,7 @@ final class LocalApplier {
   final NodeId localNode;
   final DeviceId localDevice;
   final DateTime Function() _clock;
+  final FileScanner _scanner;
   final LocalStateWriter _writer;
 
   LocalApplier({
@@ -39,13 +40,18 @@ final class LocalApplier {
     DateTime Function()? clock,
   })  : paths = paths ?? PhysicalPathResolver.currentPlatform(),
         _clock = clock ?? (() => DateTime.now().toUtc()),
-        _writer = LocalStateWriter(store, groupId, clock);
+        _scanner = FileScanner(paths),
+        _writer = LocalStateWriter(store, groupId, clock, blobs);
 
   Future<VersionId?> applyRemote(
     ManifestEntry remote,
     BlobFetcher fetcher,
     NodeId sourceNode,
   ) async {
+    final rules = await _scanner.loadIgnoreRules(syncRoot);
+    if (rules.isIgnored(remote.path, isDirectory: remote.kind == ItemKind.directory)) {
+      return null;
+    }
     if (remote.deleted) {
       await _applyRemoteDeletion(remote, sourceNode);
       return null;
@@ -87,6 +93,10 @@ final class LocalApplier {
     BlobFetcher fetcher,
     NodeId sourceNode,
   ) async {
+    final rules = await _scanner.loadIgnoreRules(syncRoot);
+    if (rules.isIgnored(remote.path, isDirectory: remote.kind == ItemKind.directory)) {
+      return;
+    }
     if (local.deleted && remote.deleted) return;
 
     if (remote.deleted) {

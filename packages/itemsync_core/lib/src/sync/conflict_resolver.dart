@@ -49,7 +49,7 @@ final class ConflictResolver {
     DateTime Function()? clock,
   })  : paths = paths ?? PhysicalPathResolver.currentPlatform(),
         _clock = clock ?? (() => DateTime.now().toUtc()),
-        _writer = LocalStateWriter(store, groupId, clock);
+        _writer = LocalStateWriter(store, groupId, clock, blobs);
 
   List<ConflictView> open() {
     final views = <ConflictView>[];

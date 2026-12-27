@@ -347,6 +347,58 @@ final class SqliteMetadataStore {
       .map(_mapVersion)
       .toList();
 
+  /// 淘汰单个同步项超出 [keepLatest] 的历史版本，跳过当前版本与未解决冲突引用的版本。
+  /// 返回已被删除版本曾引用的候选 Blob 哈希列表（供调用方做引用计数 GC）。
+  List<BlobHash> pruneOldVersions(
+    ItemId itemId, {
+    int keepLatest = 10,
+    VersionId? protectedVersionId,
+  }) {
+    if (keepLatest <= 0) return const [];
+    final allRows = _db.select(
+      'SELECT id, blob_hash FROM version WHERE item_id = ? ORDER BY created_at DESC, id DESC',
+      [itemId.value],
+    );
+    if (allRows.length <= keepLatest) return const [];
+
+    final protected = <String>{
+      if (protectedVersionId != null) protectedVersionId.value,
+    };
+    final conflictRows = _db.select(
+      '''SELECT local_version_id, remote_version_id FROM conflict
+         WHERE item_id = ? AND resolved_at IS NULL''',
+      [itemId.value],
+    );
+    for (final r in conflictRows) {
+      final lv = r['local_version_id'] as String?;
+      final rv = r['remote_version_id'] as String?;
+      if (lv != null) protected.add(lv);
+      if (rv != null) protected.add(rv);
+    }
+
+    final prunedHashes = <BlobHash>[];
+    for (var i = keepLatest; i < allRows.length; i++) {
+      final verId = allRows[i]['id'] as String;
+      if (protected.contains(verId)) continue;
+      _db.execute('DELETE FROM version WHERE id = ?', [verId]);
+      prunedHashes.add(BlobHash.parse(allRows[i]['blob_hash'] as String));
+    }
+    return prunedHashes;
+  }
+
+  bool isBlobReferenced(BlobHash hash) {
+    final rows = _db.select(
+      'SELECT 1 FROM version WHERE blob_hash = ? LIMIT 1',
+      [hash.hex],
+    );
+    return rows.isNotEmpty;
+  }
+
+  Set<String> referencedBlobHashes() => _db
+      .select('SELECT DISTINCT blob_hash FROM version')
+      .map((r) => r['blob_hash'] as String)
+      .toSet();
+
   void deleteVersionsByGroup(GroupId groupId) {
     _db.execute(
       'DELETE FROM version WHERE item_id IN (SELECT id FROM item WHERE group_id = ?)',

@@ -108,6 +108,24 @@ final class FileSystemBlobStore implements BlobStore {
   @override
   Future<void> delete(BlobHash hash) => _deleteQuietly(_blobFile(hash));
 
+  /// 清理不在 [referencedHashes] 中的无引用 Blob 文件，返回清理文件数。
+  Future<int> gcUnreferenced(Set<String> referencedHashes) async {
+    if (!await _blobsDir.exists()) return 0;
+    var removed = 0;
+    await for (final bucket in _blobsDir.list(followLinks: false)) {
+      if (bucket is! Directory) continue;
+      await for (final entity in bucket.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final hashHex = p.basename(entity.path);
+        if (!referencedHashes.contains(hashHex)) {
+          await _deleteQuietly(entity);
+          removed++;
+        }
+      }
+    }
+    return removed;
+  }
+
   File _blobFile(BlobHash hash) => File(p.join(_blobsDir.path, hash.prefix, hash.hex));
 
   static Future<void> _deleteQuietly(File file) async {

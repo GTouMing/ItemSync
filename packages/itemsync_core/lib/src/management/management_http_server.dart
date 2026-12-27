@@ -98,9 +98,6 @@ abstract interface class ManagementBackend {
   Future<List<Map<String, Object?>>> setRuleEnabled(GroupId id, TriggerId ruleId, bool enabled);
   Future<List<Map<String, Object?>>> deleteRule(GroupId id, TriggerId ruleId);
 
-  Future<Map<String, Object?>?> readAutostart();
-  Future<Map<String, Object?>?> updateAutostart(bool enabled);
-
   String get dataDirPath;
   Future<bool> openDataDir();
 
@@ -140,7 +137,6 @@ final class ManagementHttpServer {
 
   final Map<String, DateTime> _sessions = {};
   final Map<String, _PickState> _picks = {};
-  bool _desktopActive = true;
   DateTime? _nextAuthAttempt;
   HttpServer? _server;
 
@@ -160,11 +156,6 @@ final class ManagementHttpServer {
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
     _server!.listen(_handleRequest);
     return origin;
-  }
-
-  void setDesktopActive(bool active) {
-    _desktopActive = active;
-    if (!active) revokeAll();
   }
 
   void revokeAll() {
@@ -239,10 +230,6 @@ final class ManagementHttpServer {
   }
 
   Future<void> _handleAuth(HttpRequest req, HttpResponse res, {required bool isSetup}) async {
-    if (!_desktopActive) {
-      await _status(res, 423);
-      return;
-    }
     if (isSetup && _backend.hasLocalPassword) {
       await _status(res, 409);
       return;
@@ -277,10 +264,6 @@ final class ManagementHttpServer {
     if (!authorized) {
       _nextAuthAttempt = _clock().add(const Duration(seconds: 1));
       await _status(res, 401);
-      return;
-    }
-    if (!_desktopActive) {
-      await _status(res, 423);
       return;
     }
     _pruneSessions();
@@ -347,13 +330,13 @@ final class ManagementHttpServer {
       return;
     }
     if (path == '/groups/create' || _reJoin.hasMatch(path)) {
-      final name = await _readValidGroupName(req);
-      if (name == null) {
+      final parsed = await _readGroupCreatePayload(req);
+      if (parsed == null) {
         await _status(res, 400);
         return;
       }
-      final picked = _consumePickedPath(token);
-      if (picked == null) {
+      final rootPath = parsed.rootPath ?? _consumePickedPath(token);
+      if (rootPath == null || rootPath.isEmpty) {
         await _status(res, 409);
         return;
       }
@@ -362,8 +345,12 @@ final class ManagementHttpServer {
         return;
       }
       final id = path == '/groups/create'
-          ? await _backend.createGroup(name, picked)
-          : await _backend.joinGroup(GroupId.parse(_reJoin.firstMatch(path)!.group(1)!), name, picked);
+          ? await _backend.createGroup(parsed.name, rootPath)
+          : await _backend.joinGroup(
+              GroupId.parse(_reJoin.firstMatch(path)!.group(1)!),
+              parsed.name,
+              rootPath,
+            );
       await _sendText(res, id.value);
       return;
     }
@@ -388,7 +375,9 @@ final class ManagementHttpServer {
           if (flag == null) return;
           await _sendJson(res, await _backend.setGroupEnabled(groupId, flag));
         case 'root':
-          final picked = _consumePickedPath(token);
+          final bytes = await _readBodyBytes(req, maxBytes: 4096);
+          final directPath = bytes == null ? '' : utf8.decode(bytes).trim();
+          final picked = directPath.isNotEmpty ? directPath : _consumePickedPath(token);
           if (picked == null) {
             await _status(res, 409);
             return;
@@ -526,26 +515,6 @@ final class ManagementHttpServer {
       await _sendJson(res, {'group': groupId.value, 'conflicts': remaining});
       return;
     }
-    if (path == '/settings/autostart') {
-      final state = await _backend.readAutostart();
-      if (state == null) {
-        await _status(res, 404);
-      } else {
-        await _sendJson(res, state);
-      }
-      return;
-    }
-    if (path == '/settings/autostart/update') {
-      final flag = await _readBoolText(req, res);
-      if (flag == null) return;
-      final state = await _backend.updateAutostart(flag);
-      if (state == null) {
-        await _status(res, 404);
-      } else {
-        await _sendJson(res, state);
-      }
-      return;
-    }
     if (path == '/data-dir') {
       await _sendJson(res, {'path': _backend.dataDirPath});
       return;
@@ -639,15 +608,47 @@ final class ManagementHttpServer {
     final bytes = await _readBodyBytes(req, maxBytes: 320);
     if (bytes == null) return null;
     try {
-      final name = utf8.decode(bytes).trim();
-      if (name.isEmpty || name.length > 80) return null;
-      for (final unit in name.codeUnits) {
-        if (unit < 0x20 || unit == 0x7F) return null;
-      }
-      return name;
+      return _validateGroupName(utf8.decode(bytes));
     } catch (_) {
       return null;
     }
+  }
+
+  /// 支持两种建组/入组载荷：
+  /// 1. JSON 对象 `{"name": "...", "rootPath": "..."}`（直接传目录路径，免去 `/root/pick`）；
+  /// 2. 纯文本组名（配合 `/root/pick` + `/root/result`）。
+  static Future<({String name, String? rootPath})?> _readGroupCreatePayload(HttpRequest req) async {
+    final bytes = await _readBodyBytes(req, maxBytes: 4096);
+    if (bytes == null) return null;
+    try {
+      final raw = utf8.decode(bytes).trim();
+      if (raw.startsWith('{')) {
+        final decoded = jsonDecode(raw);
+        if (decoded is! Map<String, dynamic>) return null;
+        final rawName = decoded['name'];
+        if (rawName is! String) return null;
+        final name = _validateGroupName(rawName);
+        if (name == null) return null;
+        final rawRoot = decoded['rootPath'];
+        final rootPath = rawRoot is String ? rawRoot.trim() : null;
+        return (name: name, rootPath: (rootPath == null || rootPath.isEmpty) ? null : rootPath);
+      }
+      if (bytes.length > 320) return null;
+      final name = _validateGroupName(raw);
+      if (name == null) return null;
+      return (name: name, rootPath: null);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String? _validateGroupName(String raw) {
+    final name = raw.trim();
+    if (name.isEmpty || name.length > 80 || utf8.encode(name).length > 320) return null;
+    for (final unit in name.codeUnits) {
+      if (unit < 0x20 || unit == 0x7F) return null;
+    }
+    return name;
   }
 
   static Future<bool?> _readBoolText(HttpRequest req, HttpResponse res) async {

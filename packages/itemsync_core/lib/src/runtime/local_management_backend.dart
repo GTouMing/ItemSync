@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:uuid/uuid.dart';
 
+import '../discovery/lan_discovery.dart';
 import '../domain/identities.dart';
 import '../domain/models.dart';
 import '../management/local_password.dart';
@@ -19,19 +20,13 @@ final class LocalManagementBackend implements ManagementBackend {
 
   final ItemSyncNode node;
   final Future<String?> Function()? _onPickDirectory;
-  final Future<Map<String, Object?>?> Function()? _onReadAutostart;
-  final Future<Map<String, Object?>?> Function(bool enabled)? _onUpdateAutostart;
   final Future<bool> Function(String path)? _onOpenDataDir;
 
   LocalManagementBackend({
     required this.node,
     Future<String?> Function()? onPickDirectory,
-    Future<Map<String, Object?>?> Function()? onReadAutostart,
-    Future<Map<String, Object?>?> Function(bool enabled)? onUpdateAutostart,
     Future<bool> Function(String path)? onOpenDataDir,
   })  : _onPickDirectory = onPickDirectory,
-        _onReadAutostart = onReadAutostart,
-        _onUpdateAutostart = onUpdateAutostart,
         _onOpenDataDir = onOpenDataDir;
 
   @override
@@ -148,14 +143,15 @@ final class LocalManagementBackend implements ManagementBackend {
     }
     await node.unmountGroup(id);
     node.store.deleteGroupCompletely(id);
+    await node.gcBlobs();
     await node.configStore.update((cfg) {
-      final nextTrust = <String, Set<String>>{
-        for (final e in cfg.trustedDevices.entries)
-          if (e.key != id.value) e.key: Set<String>.from(e.value),
+      final nextTrust = <String, Map<String, String>>{
+        for (final e in cfg.trustedPeers.entries)
+          if (e.key != id.value) e.key: Map<String, String>.from(e.value),
       };
       return cfg.copyWith(
         groups: cfg.groups.where((g) => g.id != id).toList(),
-        trustedDevices: nextTrust,
+        trustedPeers: nextTrust,
       );
     });
   }
@@ -164,23 +160,36 @@ final class LocalManagementBackend implements ManagementBackend {
   Future<List<ManagementDeviceRow>> devices(GroupId id) async {
     _requireGroup(id);
     final runtime = node.runtimeOf(id);
-    final onlineById = <String, String>{
-      if (runtime != null)
-        for (final p in runtime.presence.online()) p.peer.deviceId.value: p.peer.displayName,
+    final onlinePresences =
+        runtime == null ? const <PeerPresence>[] : runtime.presence.online();
+    final onlineById = <String, PeerAnnouncement>{
+      for (final p in onlinePresences) p.peer.deviceId.value: p.peer,
     };
+
+    // 并行探测在线设备的远端信任状态（带短缓存）
+    final remoteTrustById = <String, String>{};
+    if (onlineById.isNotEmpty) {
+      final entries = onlineById.entries.toList();
+      final statuses = await Future.wait(
+        entries.map((e) => node.probeRemoteTrust(id, e.value)),
+      );
+      for (var i = 0; i < entries.length; i++) {
+        remoteTrustById[entries[i].key] = statuses[i];
+      }
+    }
 
     final knownDevices = node.store.findDevicesByGroup(id);
     final byId = <String, ManagementDeviceRow>{};
 
     for (final dev in knownDevices) {
       final devId = dev.deviceId.value;
-      final isOnline = onlineById.containsKey(devId);
+      final onlinePeer = onlineById[devId];
       byId[devId] = ManagementDeviceRow(
         id: devId,
-        name: onlineById[devId] ?? dev.displayName ?? devId,
-        presence: runtime == null ? 'NOT_CHECKED' : (isOnline ? 'ONLINE' : 'OFFLINE'),
+        name: onlinePeer?.displayName ?? dev.displayName ?? devId,
+        presence: runtime == null ? 'NOT_CHECKED' : (onlinePeer != null ? 'ONLINE' : 'OFFLINE'),
         locallyTrusted: node.configStore.isTrusted(id, dev.deviceId),
-        remoteTrust: 'UNKNOWN',
+        remoteTrust: onlinePeer != null ? (remoteTrustById[devId] ?? 'UNKNOWN') : 'UNKNOWN',
       );
     }
 
@@ -188,10 +197,10 @@ final class LocalManagementBackend implements ManagementBackend {
       if (byId.containsKey(entry.key)) continue;
       byId[entry.key] = ManagementDeviceRow(
         id: entry.key,
-        name: entry.value,
+        name: entry.value.displayName,
         presence: 'ONLINE',
         locallyTrusted: node.configStore.isTrusted(id, DeviceId(entry.key)),
-        remoteTrust: 'UNKNOWN',
+        remoteTrust: remoteTrustById[entry.key] ?? 'UNKNOWN',
       );
     }
 
@@ -206,7 +215,30 @@ final class LocalManagementBackend implements ManagementBackend {
     bool trusted,
   ) async {
     _requireGroup(id);
-    await node.configStore.setTrusted(id, deviceId, trusted);
+    String? certFingerprint;
+    if (trusted) {
+      final runtime = node.runtimeOf(id);
+      if (runtime != null) {
+        for (final p in runtime.presence.online()) {
+          if (p.peer.deviceId == deviceId) {
+            certFingerprint = p.peer.fingerprint;
+            break;
+          }
+        }
+      }
+      certFingerprint ??= node.store
+          .findDevicesByGroup(id)
+          .where((d) => d.deviceId == deviceId)
+          .firstOrNull
+          ?.certFingerprint;
+    }
+    await node.configStore.setTrusted(
+      id,
+      deviceId,
+      trusted,
+      certFingerprint: certFingerprint,
+    );
+    node.invalidateRemoteTrustCache(id, deviceId);
     return devices(id);
   }
 
@@ -397,14 +429,6 @@ final class LocalManagementBackend implements ManagementBackend {
     await node.refreshWatchers(id);
     return rules(id);
   }
-
-  @override
-  Future<Map<String, Object?>?> readAutostart() async =>
-      _onReadAutostart == null ? null : _onReadAutostart();
-
-  @override
-  Future<Map<String, Object?>?> updateAutostart(bool enabled) async =>
-      _onUpdateAutostart == null ? null : _onUpdateAutostart(enabled);
 
   @override
   String get dataDirPath => node.dataDir.path;

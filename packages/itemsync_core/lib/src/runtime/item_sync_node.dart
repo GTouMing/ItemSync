@@ -11,6 +11,7 @@ import '../domain/models.dart';
 import '../domain/version_vector.dart';
 import '../management/management_http_server.dart';
 import '../path/physical_path_resolver.dart';
+import '../security/node_identity.dart';
 import '../store/blob_store.dart';
 import '../store/metadata_store.dart';
 import '../sync/conflict_resolver.dart';
@@ -56,9 +57,10 @@ final class GroupRuntime {
   }
 }
 
-/// 纯 Dart ItemSync 本地同步节点：串联配置、SQLite、CAS、同步引擎、传输服务端、局域网发现与触发器。
+/// 纯 Dart ItemSync 本地同步节点：串联自签证书身份、配置、SQLite、CAS、同步引擎、TLS 双向认证传输、局域网发现与触发器。
 final class ItemSyncNode {
   static const Uuid _uuid = Uuid();
+  static const Duration _remoteTrustCacheTtl = Duration(seconds: 10);
   static const List<String> _weekdayNames = [
     'MONDAY',
     'TUESDAY',
@@ -70,39 +72,38 @@ final class ItemSyncNode {
   ];
 
   final Directory dataDir;
+  final NodeIdentity identity;
   final NodeConfigStore configStore;
   final SqliteMetadataStore store;
   final FileSystemBlobStore blobs;
   final PhysicalPathResolver paths;
   final DateTime Function() _clock;
-  final SecurityContext? _clientSecurityContext;
-  final bool _verifyPeerFingerprint;
 
   late final SyncTransportServer _transportServer;
   LanDiscovery? _discovery;
   Timer? _alarmTimer;
   final Map<String, String> _lastAlarmMinute = {};
   final Map<String, GroupRuntime> _runtimes = {};
+  final Map<String, ({String status, DateTime fetchedAt})> _remoteTrustCache = {};
 
+  bool _tlsEnabled = true;
   bool _started = false;
   bool _closed = false;
 
   ItemSyncNode._({
     required this.dataDir,
+    required this.identity,
     required this.configStore,
     required this.store,
     required this.blobs,
     required this.paths,
     required DateTime Function() clock,
-    SecurityContext? clientSecurityContext,
-    bool verifyPeerFingerprint = false,
-  })  : _clock = clock,
-        _clientSecurityContext = clientSecurityContext,
-        _verifyPeerFingerprint = verifyPeerFingerprint {
+  }) : _clock = clock {
     _transportServer = SyncTransportServer(
       manifests: _handleManifestRequest,
       blobs: blobs,
       onNotify: _handleIncomingNotify,
+      isPeerTrusted: (groupId, peerFp) => configStore.isFingerprintTrusted(groupId, peerFp),
     );
   }
 
@@ -111,22 +112,28 @@ final class ItemSyncNode {
     String? displayName,
     PhysicalPathResolver? paths,
     DateTime Function()? clock,
-    SecurityContext? clientSecurityContext,
-    bool verifyPeerFingerprint = false,
   }) async {
     await dataDir.create(recursive: true);
-    final configStore = await NodeConfigStore.open(dataDir, displayName: displayName);
+    final identity = await NodeIdentity.loadOrCreate(
+      dataDir,
+      commonName: displayName ?? 'ItemSync',
+    );
+    final configStore = await NodeConfigStore.open(
+      dataDir,
+      displayName: displayName,
+      identityFingerprint: identity.fingerprint,
+    );
     final store = SqliteMetadataStore.open(p.join(dataDir.path, 'itemsync.db'));
-    final blobs = FileSystemBlobStore(Directory(p.join(dataDir.path, 'blobs')));
+    // 直接传入 dataDir，由 FileSystemBlobStore 内部维护 <dataDir>/blobs 与 <dataDir>/tmp
+    final blobs = FileSystemBlobStore(dataDir);
     return ItemSyncNode._(
       dataDir: dataDir,
+      identity: identity,
       configStore: configStore,
       store: store,
       blobs: blobs,
       paths: paths ?? PhysicalPathResolver.currentPlatform(),
       clock: clock ?? (() => DateTime.now().toUtc()),
-      clientSecurityContext: clientSecurityContext,
-      verifyPeerFingerprint: verifyPeerFingerprint,
     );
   }
 
@@ -136,28 +143,29 @@ final class ItemSyncNode {
 
   DeviceId get deviceId => config.deviceId;
 
-  String get fingerprint => config.fingerprint;
+  String get fingerprint => identity.fingerprint;
 
   int get syncPort => _transportServer.port;
 
   bool get isStarted => _started;
+
+  bool get isTlsEnabled => _tlsEnabled;
 
   GroupRuntime? runtimeOf(GroupId groupId) => _runtimes[groupId.value];
 
   Future<void> start({
     InternetAddress? bindAddress,
     int syncPort = 0,
-    SecurityContext? serverSecurityContext,
-    bool requireClientCertificate = false,
+    bool enableTls = true,
     bool enableDiscovery = true,
     int discoveryPort = LanDiscovery.defaultPort,
   }) async {
     if (_started) return;
+    _tlsEnabled = enableTls;
     await _transportServer.start(
       address: bindAddress ?? InternetAddress.anyIPv4,
       port: syncPort,
-      securityContext: serverSecurityContext,
-      requireClientCertificate: requireClientCertificate,
+      identity: enableTls ? identity : null,
     );
 
     for (final group in config.groups) {
@@ -194,11 +202,56 @@ final class ItemSyncNode {
           groupId: groupId,
           deviceId: peer.deviceId,
           displayName: peer.displayName,
-          certFingerprint: peer.fingerprint,
+          certFingerprint: peer.fingerprint.toLowerCase(),
           lastSeenAt: now,
           knownAt: existing?.knownAt ?? now,
         ));
       }
+    }
+  }
+
+  /// 探测指定在线对端在该同步组内是否信任本机（带短缓存）。
+  Future<String> probeRemoteTrust(
+    GroupId groupId,
+    PeerAnnouncement peer, {
+    bool forceRefresh = false,
+  }) async {
+    if (!_tlsEnabled) return 'UNKNOWN';
+    final cacheKey = '${groupId.value}:${peer.deviceId.value}';
+    final now = _clock().toUtc();
+    final cached = _remoteTrustCache[cacheKey];
+    if (!forceRefresh && cached != null && now.difference(cached.fetchedAt) < _remoteTrustCacheTtl) {
+      return cached.status;
+    }
+
+    final expectedFp =
+        configStore.pinnedFingerprint(groupId, peer.deviceId) ?? peer.fingerprint.toLowerCase();
+    SocketRemotePeer? remote;
+    try {
+      remote = await SocketRemotePeer.connect(
+        host: peer.host,
+        port: peer.syncPort,
+        remoteNodeId: peer.nodeId,
+        localIdentity: identity,
+        groupId: groupId,
+        expectedServerFingerprint: expectedFp,
+        timeout: const Duration(seconds: 2),
+      );
+      final status = remote.remoteTrustsUs ? 'TRUSTED' : 'NOT_TRUSTED';
+      _remoteTrustCache[cacheKey] = (status: status, fetchedAt: _clock().toUtc());
+      return status;
+    } catch (_) {
+      return 'UNKNOWN';
+    } finally {
+      await remote?.close();
+    }
+  }
+
+  void invalidateRemoteTrustCache(GroupId groupId, [DeviceId? deviceId]) {
+    if (deviceId != null) {
+      _remoteTrustCache.remove('${groupId.value}:${deviceId.value}');
+    } else {
+      _remoteTrustCache.removeWhere((k, _) => k.startsWith('${groupId.value}:'));
     }
   }
 
@@ -247,6 +300,12 @@ final class ItemSyncNode {
 
       for (final presence in onlineTrusted) {
         final peer = presence.peer;
+        final pinnedFp = configStore.pinnedFingerprint(groupId, peer.deviceId);
+        if (_tlsEnabled && pinnedFp == null) {
+          runtime.lastError = 'peer ${peer.deviceId.value} has no pinned certificate fingerprint';
+          continue;
+        }
+
         final runId = SyncRunId(_uuid.v4());
         final startedAt = _clock().toUtc();
         store.insertSyncRun(SyncRun(
@@ -264,9 +323,24 @@ final class ItemSyncNode {
             host: peer.host,
             port: peer.syncPort,
             remoteNodeId: peer.nodeId,
-            securityContext: _clientSecurityContext,
-            expectedServerFingerprint: _verifyPeerFingerprint ? peer.fingerprint : null,
+            localIdentity: _tlsEnabled ? identity : null,
+            groupId: _tlsEnabled ? groupId : null,
+            expectedServerFingerprint: _tlsEnabled ? pinnedFp : null,
           );
+          if (_tlsEnabled && !remote.remoteTrustsUs) {
+            _remoteTrustCache['${groupId.value}:${peer.deviceId.value}'] = (
+              status: 'NOT_TRUSTED',
+              fetchedAt: _clock().toUtc(),
+            );
+            throw StateError('peer ${peer.deviceId.value} does not trust this device in group ${groupId.value}');
+          }
+          if (_tlsEnabled) {
+            _remoteTrustCache['${groupId.value}:${peer.deviceId.value}'] = (
+              status: 'TRUSTED',
+              fetchedAt: _clock().toUtc(),
+            );
+          }
+
           final result = await runtime.engine.pullOnce(remote);
           results.add(result);
           runtime.lastRun = result;
@@ -344,6 +418,7 @@ final class ItemSyncNode {
 
   /// 卸载并清理单个同步组的运行时（停用或删除时调用）。
   Future<void> unmountGroup(GroupId groupId) async {
+    invalidateRemoteTrustCache(groupId);
     final runtime = _runtimes.remove(groupId.value);
     if (runtime != null) {
       await runtime.stopWatchers();
@@ -357,12 +432,16 @@ final class ItemSyncNode {
       updated.id,
       newRoot: SyncRoot(physicalPath: updated.rootPath, displayName: updated.name),
     );
+    await blobs.gcUnreferenced(store.referencedBlobHashes());
     await unmountGroup(updated.id);
     if (updated.enabled) {
       await _mountRuntime(updated);
     }
     _refreshDiscovery();
   }
+
+  /// 清理全部不再被任何文件版本引用的孤儿 Blob 文件。
+  Future<int> gcBlobs() => blobs.gcUnreferenced(store.referencedBlobHashes());
 
   Future<void> close() async {
     if (_closed) return;
@@ -373,6 +452,7 @@ final class ItemSyncNode {
       await runtime.stopWatchers();
     }
     _runtimes.clear();
+    _remoteTrustCache.clear();
     await _discovery?.close();
     _discovery = null;
     await _transportServer.close();
@@ -499,7 +579,8 @@ final class ItemSyncNode {
     if (_closed) return;
     final nowLocal = DateTime.now();
     final dayName = _weekdayNames[nowLocal.weekday - 1];
-    final hhmm = '${nowLocal.hour.toString().padLeft(2, '0')}:${nowLocal.minute.toString().padLeft(2, '0')}';
+    final hhmm =
+        '${nowLocal.hour.toString().padLeft(2, '0')}:${nowLocal.minute.toString().padLeft(2, '0')}';
     final minuteKey = '${nowLocal.year}-${nowLocal.month}-${nowLocal.day} $hhmm';
 
     for (final runtime in _runtimes.values) {

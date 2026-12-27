@@ -32,7 +32,7 @@ final class LocalReconciler {
     DateTime Function()? clock,
   })  : paths = paths ?? PhysicalPathResolver.currentPlatform(),
         _scanner = FileScanner(paths),
-        _writer = LocalStateWriter(store, groupId, clock);
+        _writer = LocalStateWriter(store, groupId, clock, blobs);
 
   Future<List<ManifestEntry>> reconcile() async {
     final scanned = await _scanner.scan(syncRoot);

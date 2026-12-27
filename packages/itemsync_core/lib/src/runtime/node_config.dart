@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
@@ -48,7 +47,7 @@ final class GroupEntryConfig {
       );
 }
 
-/// 节点持久化配置快照（身份、密码哈希、同步组列表与按组设备信任集合）。
+/// 节点持久化配置快照（身份指纹、密码哈希、同步组列表与按组设备证书指纹固定表）。
 final class NodeConfig {
   final NodeId nodeId;
   final DeviceId deviceId;
@@ -56,7 +55,9 @@ final class NodeConfig {
   final String fingerprint;
   final String? passwordHash;
   final List<GroupEntryConfig> groups;
-  final Map<String, Set<String>> trustedDevices;
+
+  /// 按组保存的信任设备集合：`groupId -> { deviceId -> pinnedCertFingerprint }`。
+  final Map<String, Map<String, String>> trustedPeers;
 
   NodeConfig({
     required this.nodeId,
@@ -65,11 +66,16 @@ final class NodeConfig {
     required this.fingerprint,
     this.passwordHash,
     List<GroupEntryConfig> groups = const [],
-    Map<String, Set<String>> trustedDevices = const {},
+    Map<String, Map<String, String>> trustedPeers = const {},
   })  : groups = List.unmodifiable(groups),
-        trustedDevices = Map.unmodifiable({
-          for (final e in trustedDevices.entries) e.key: Set<String>.unmodifiable(e.value),
+        trustedPeers = Map.unmodifiable({
+          for (final e in trustedPeers.entries) e.key: Map<String, String>.unmodifiable(e.value),
         });
+
+  /// 兼容视图：按组返回已信任的设备 ID 集合。
+  Map<String, Set<String>> get trustedDevices => {
+        for (final e in trustedPeers.entries) e.key: e.value.keys.toSet(),
+      };
 
   NodeConfig copyWith({
     String? displayName,
@@ -77,7 +83,7 @@ final class NodeConfig {
     String? passwordHash,
     bool clearPasswordHash = false,
     List<GroupEntryConfig>? groups,
-    Map<String, Set<String>>? trustedDevices,
+    Map<String, Map<String, String>>? trustedPeers,
   }) =>
       NodeConfig(
         nodeId: nodeId,
@@ -86,7 +92,7 @@ final class NodeConfig {
         fingerprint: fingerprint ?? this.fingerprint,
         passwordHash: clearPasswordHash ? null : (passwordHash ?? this.passwordHash),
         groups: groups ?? this.groups,
-        trustedDevices: trustedDevices ?? this.trustedDevices,
+        trustedPeers: trustedPeers ?? this.trustedPeers,
       );
 
   Map<String, Object?> toJson() => {
@@ -96,36 +102,53 @@ final class NodeConfig {
         'fingerprint': fingerprint,
         if (passwordHash != null) 'passwordHash': passwordHash,
         'groups': groups.map((g) => g.toJson()).toList(),
-        'trustedDevices': {
-          for (final e in trustedDevices.entries) e.key: (e.value.toList()..sort()),
+        'trustedPeers': {
+          for (final e in trustedPeers.entries) e.key: e.value,
         },
       };
 
   factory NodeConfig.fromJson(Map<String, dynamic> map) {
     final rawGroups = (map['groups'] as List?) ?? const [];
-    final rawTrust = (map['trustedDevices'] as Map?) ?? const {};
-    final trust = <String, Set<String>>{};
-    for (final entry in rawTrust.entries) {
-      final key = entry.key as String;
-      final list = (entry.value as List?)?.cast<String>() ?? const <String>[];
-      trust[key] = list.toSet();
+    final trust = <String, Map<String, String>>{};
+
+    final rawPeers = map['trustedPeers'];
+    if (rawPeers is Map) {
+      for (final entry in rawPeers.entries) {
+        final gid = entry.key as String;
+        final val = entry.value;
+        if (val is Map) {
+          trust[gid] = {
+            for (final kv in val.entries)
+              kv.key as String: (kv.value as String).trim().toLowerCase(),
+          };
+        }
+      }
+    } else if (map['trustedDevices'] is Map) {
+      // 兼容旧配置格式：迁移为无指纹占位，待下次开启信任时重新固定证书
+      final rawLegacy = map['trustedDevices'] as Map;
+      for (final entry in rawLegacy.entries) {
+        final gid = entry.key as String;
+        final list = (entry.value as List?)?.cast<String>() ?? const <String>[];
+        trust[gid] = {for (final devId in list) devId: ''};
+      }
     }
+
     return NodeConfig(
       nodeId: NodeId(map['nodeId'] as String),
       deviceId: DeviceId(map['deviceId'] as String),
       displayName: (map['displayName'] as String?) ?? 'ItemSync',
-      fingerprint: map['fingerprint'] as String,
+      fingerprint: (map['fingerprint'] as String? ?? '').toLowerCase(),
       passwordHash: map['passwordHash'] as String?,
       groups: rawGroups
           .cast<Map<String, dynamic>>()
           .map(GroupEntryConfig.fromJson)
           .toList(),
-      trustedDevices: trust,
+      trustedPeers: trust,
     );
   }
 }
 
-/// 基于 `config.json` 的原子化节点配置与信任存储。
+/// 基于 `config.json` 的原子化节点配置与按组证书指纹固定存储。
 final class NodeConfigStore {
   static const int maxGroups = 5;
   static const Uuid _uuid = Uuid();
@@ -135,19 +158,29 @@ final class NodeConfigStore {
 
   NodeConfigStore._(this._file, this._current);
 
-  static Future<NodeConfigStore> open(Directory dataDir, {String? displayName}) async {
+  static Future<NodeConfigStore> open(
+    Directory dataDir, {
+    String? displayName,
+    required String identityFingerprint,
+  }) async {
     await dataDir.create(recursive: true);
+    final fp = identityFingerprint.trim().toLowerCase();
     final file = File(p.join(dataDir.path, 'config.json'));
     if (await file.exists()) {
       final raw = await file.readAsString();
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      return NodeConfigStore._(file, NodeConfig.fromJson(decoded));
+      var parsed = NodeConfig.fromJson(decoded);
+      final store = NodeConfigStore._(file, parsed);
+      if (parsed.fingerprint != fp) {
+        await store.update((cfg) => cfg.copyWith(fingerprint: fp));
+      }
+      return store;
     }
     final generated = NodeConfig(
       nodeId: NodeId(_uuid.v4()),
       deviceId: DeviceId(_uuid.v4()),
       displayName: displayName ?? _defaultDisplayName(),
-      fingerprint: _randomHex(32),
+      fingerprint: fp,
     );
     final store = NodeConfigStore._(file, generated);
     await store._persist();
@@ -164,28 +197,48 @@ final class NodeConfigStore {
   }
 
   bool isTrusted(GroupId groupId, DeviceId deviceId) =>
-      _current.trustedDevices[groupId.value]?.contains(deviceId.value) ?? false;
+      _current.trustedPeers[groupId.value]?.containsKey(deviceId.value) ?? false;
+
+  String? pinnedFingerprint(GroupId groupId, DeviceId deviceId) {
+    final fp = _current.trustedPeers[groupId.value]?[deviceId.value];
+    return (fp == null || fp.isEmpty) ? null : fp;
+  }
+
+  /// 按 `(groupId, certFingerprint)` 校验入站对端是否受本机信任。
+  bool isFingerprintTrusted(GroupId groupId, String certFingerprint) {
+    final normalized = certFingerprint.trim().toLowerCase();
+    if (normalized.isEmpty) return false;
+    final peers = _current.trustedPeers[groupId.value];
+    if (peers == null) return false;
+    return peers.values.any((pinned) => pinned == normalized);
+  }
 
   Set<String> trustedDeviceIds(GroupId groupId) =>
-      _current.trustedDevices[groupId.value] ?? const <String>{};
+      _current.trustedPeers[groupId.value]?.keys.toSet() ?? const <String>{};
 
   Future<void> update(NodeConfig Function(NodeConfig current) transform) async {
     _current = transform(_current);
     await _persist();
   }
 
-  Future<void> setTrusted(GroupId groupId, DeviceId deviceId, bool trusted) async {
+  Future<void> setTrusted(
+    GroupId groupId,
+    DeviceId deviceId,
+    bool trusted, {
+    String? certFingerprint,
+  }) async {
     await update((cfg) {
-      final nextTrust = <String, Set<String>>{
-        for (final e in cfg.trustedDevices.entries) e.key: Set<String>.from(e.value),
+      final nextTrust = <String, Map<String, String>>{
+        for (final e in cfg.trustedPeers.entries) e.key: Map<String, String>.from(e.value),
       };
-      final set = nextTrust.putIfAbsent(groupId.value, () => <String>{});
+      final map = nextTrust.putIfAbsent(groupId.value, () => <String, String>{});
       if (trusted) {
-        set.add(deviceId.value);
+        final fp = (certFingerprint ?? map[deviceId.value] ?? '').trim().toLowerCase();
+        map[deviceId.value] = fp;
       } else {
-        set.remove(deviceId.value);
+        map.remove(deviceId.value);
       }
-      return cfg.copyWith(trustedDevices: nextTrust);
+      return cfg.copyWith(trustedPeers: nextTrust);
     });
   }
 
@@ -225,14 +278,5 @@ final class NodeConfigStore {
       if (host.isNotEmpty) return host;
     } catch (_) {}
     return 'ItemSync';
-  }
-
-  static String _randomHex(int byteCount) {
-    final rng = Random.secure();
-    final buf = StringBuffer();
-    for (var i = 0; i < byteCount; i++) {
-      buf.write(rng.nextInt(256).toRadixString(16).padLeft(2, '0'));
-    }
-    return buf.toString();
   }
 }

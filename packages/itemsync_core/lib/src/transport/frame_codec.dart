@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 
-/// 精简后的 13 种帧类型（与 Java 阶段一最终版编码保持一致）。
+/// 精简后的二进制帧类型（移除已废弃的 pairingStatus 独立端点帧，新增通道绑定双向认证帧）。
 enum FrameType {
+  authChallenge(1),
+  authProof(2),
   ping(3),
   pong(4),
   blobGet(5),
@@ -13,8 +15,9 @@ enum FrameType {
   manifestRequest(11),
   manifestPage(12),
   manifestEnd(13),
-  pairingStatus(14),
-  pairingStatusAck(15);
+  authResult(14),
+  trustStatusQuery(15),
+  trustStatusReply(16);
 
   final int code;
   const FrameType(this.code);
