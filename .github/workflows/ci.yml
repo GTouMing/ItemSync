@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, v2-dart]
   pull_request:
-    branches: [master]
+    branches: [master, v2-dart]
   workflow_dispatch:
 
 permissions:
@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  windows:
-    name: Windows tests and Android debug build
+  dart-and-flutter:
+    name: Dart core & Flutter tests
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:
@@ -28,22 +28,52 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+      - name: Set up Flutter & Dart
+        uses: subosito/flutter-action@v2
         with:
-          distribution: temurin
-          java-version: '21'
+          channel: stable
+          cache: false
 
-      - name: Install Android SDK Platform 36
-        run: |
-          $sdkmanager = Join-Path $env:ANDROID_HOME 'cmdline-tools/latest/bin/sdkmanager.bat'
-          if (-not (Test-Path -LiteralPath $sdkmanager)) {
-            throw 'The hosted runner does not provide Android SDK command-line tools.'
-          }
-          & $sdkmanager "--sdk_root=$env:ANDROID_HOME" --install 'platforms;android-36'
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
+      - name: Resolve workspace dependencies
+        run: dart pub get
 
-      - name: Run tests and build Android debug APK
-        run: .\gradlew.bat test :android:assembleDebug --no-daemon --stacktrace --console=plain
+      - name: Analyze Dart core
+        run: dart analyze packages/itemsync_core
+
+      - name: Run Dart core tests
+        run: dart test packages/itemsync_core/test
+
+      - name: Analyze Flutter app
+        working-directory: app
+        run: flutter analyze
+
+      - name: Run Flutter widget & integration tests
+        working-directory: app
+        run: flutter test
+
+  web:
+    name: Vue 3 demo tests & Vite build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run web tests
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build
