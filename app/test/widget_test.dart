@@ -173,12 +173,6 @@ final class _InMemoryBackend implements ManagementBackend {
   Future<List<Map<String, Object?>>> deleteRule(GroupId id, TriggerId ruleId) async => const [];
 
   @override
-  Future<Map<String, Object?>?> readAutostart() async => null;
-
-  @override
-  Future<Map<String, Object?>?> updateAutostart(bool enabled) async => null;
-
-  @override
   String get dataDirPath => '/tmp/itemsync';
 
   @override
@@ -359,5 +353,42 @@ void main() {
         await tempRoot.delete(recursive: true);
       }
     }
+  });
+
+  testWidgets('create group dialog supports picking directory and auto-fills folder name',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final backend = _InMemoryBackend();
+    await backend.setLocalPassword('pass123');
+    final controller = AppController(
+      backend: backend,
+      localeStore: MemoryLocalePreferenceStore(AppLanguage.zh),
+      directoryPicker: ({String? initialDirectory}) async => r'D:\Workspace\MyNotes',
+    );
+    await controller.unlock('pass123');
+
+    await tester.pumpWidget(ItemSyncApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('create_group_button')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('pick_root_directory_button')));
+    await tester.pumpAndSettle();
+
+    final rootField = tester.widget<TextField>(find.byKey(const Key('group_root_field')));
+    final nameField = tester.widget<TextField>(find.byKey(const Key('group_name_field')));
+    expect(rootField.controller?.text, r'D:\Workspace\MyNotes');
+    expect(nameField.controller?.text, 'MyNotes');
+
+    await tester.tap(find.byKey(const Key('group_dialog_submit')));
+    await tester.pumpAndSettle();
+
+    expect(controller.groups, hasLength(1));
+    expect(controller.groups.single.name, 'MyNotes');
+    expect(controller.groupStatus?['root'], r'D:\Workspace\MyNotes');
   });
 }

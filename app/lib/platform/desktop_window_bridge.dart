@@ -64,4 +64,20 @@ abstract final class DesktopWindowBridge {
       // 测试环境静默忽略
     }
   }
+
+  /// 弹出 Windows 原生文件夹选择对话框，用户取消或平台不支持时返回 null。
+  static Future<String?> pickDirectory({String? initialDirectory}) async {
+    if (!isSupported) return null;
+    try {
+      final initial = initialDirectory?.trim();
+      final picked = await _channel.invokeMethod<String>(
+        'pickDirectory',
+        (initial == null || initial.isEmpty) ? null : initial,
+      );
+      if (picked == null || picked.trim().isEmpty) return null;
+      return picked;
+    } on MissingPluginException {
+      return null;
+    }
+  }
 }

@@ -56,6 +56,7 @@
   "fieldGroupNameHint": "e.g. Course Project",
   "fieldGroupRootLabel": "Local Sync Root Path",
   "fieldGroupRootHint": "e.g. D:\\Sync\\Project",
+  "actionBrowseFolder": "Browse",
   "actionJoinGroupSubmit": "Join Group",
   "actionCreateGroupSubmit": "Create Group",
 

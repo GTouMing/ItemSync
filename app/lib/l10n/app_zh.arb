@@ -66,6 +66,7 @@
   "fieldGroupNameHint": "例如 课程设计资料",
   "fieldGroupRootLabel": "本地同步根目录路径",
   "fieldGroupRootHint": "例如 D:\\Sync\\Project",
+  "actionBrowseFolder": "选择目录",
   "actionJoinGroupSubmit": "加入同步组",
   "actionCreateGroupSubmit": "创建同步组",
 

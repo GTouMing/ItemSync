@@ -54,7 +54,15 @@ Future<void> main() async {
     final node = await ItemSyncNode.open(dataDir: dataDir);
     await node.start();
 
-    final backend = LocalManagementBackend(node: node);
+    final Future<String?> Function({String? initialDirectory})? directoryPicker =
+        DesktopWindowBridge.isSupported
+            ? DesktopWindowBridge.pickDirectory
+            : (AndroidPlatformBridge.isSupported ? AndroidPlatformBridge.pickDirectory : null);
+
+    final backend = LocalManagementBackend(
+      node: node,
+      onPickDirectory: directoryPicker == null ? null : () => directoryPicker(),
+    );
 
     // 桌面端启动本地回环 HTTP 管理服务，供标准 Vue 3 课程设计演示端直连联调
     ManagementHttpServer? httpServer;
@@ -77,6 +85,7 @@ Future<void> main() async {
       backend: backend,
       managementHttpOrigin: managementOrigin,
       localeStore: localeStore,
+      directoryPicker: directoryPicker,
     );
 
     runApp(ItemSyncApp(controller: controller));

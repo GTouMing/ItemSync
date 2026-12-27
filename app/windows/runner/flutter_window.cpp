@@ -1,10 +1,75 @@
 #include "flutter_window.h"
 
 #include <flutter/standard_method_codec.h>
+#include <shobjidl.h>
 
 #include <optional>
+#include <string>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "utils.h"
+
+namespace {
+
+std::wstring Utf16FromUtf8(const std::string& utf8) {
+  if (utf8.empty()) return std::wstring();
+  int len = ::MultiByteToWideChar(
+      CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+  if (len <= 0) return std::wstring();
+  std::wstring wide(static_cast<size_t>(len), L'\0');
+  ::MultiByteToWideChar(
+      CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), len);
+  return wide;
+}
+
+std::optional<std::string> ShowDirectoryPickerDialog(
+    HWND owner, const std::optional<std::string>& initial_dir) {
+  IFileOpenDialog* dialog = nullptr;
+  HRESULT hr = ::CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                                  CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
+  if (FAILED(hr) || !dialog) {
+    return std::nullopt;
+  }
+
+  std::optional<std::string> selected;
+  DWORD options = 0;
+  if (SUCCEEDED(dialog->GetOptions(&options))) {
+    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM |
+                       FOS_PATHMUSTEXIST);
+  }
+
+  if (initial_dir && !initial_dir->empty()) {
+    std::wstring wide_dir = Utf16FromUtf8(*initial_dir);
+    IShellItem* initial_item = nullptr;
+    if (!wide_dir.empty() &&
+        SUCCEEDED(::SHCreateItemFromParsingName(
+            wide_dir.c_str(), nullptr, IID_PPV_ARGS(&initial_item)))) {
+      dialog->SetFolder(initial_item);
+      initial_item->Release();
+    }
+  }
+
+  if (SUCCEEDED(dialog->Show(owner))) {
+    IShellItem* item = nullptr;
+    if (SUCCEEDED(dialog->GetResult(&item)) && item) {
+      PWSTR raw_path = nullptr;
+      if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &raw_path)) &&
+          raw_path) {
+        std::string utf8_path = Utf8FromUtf16(raw_path);
+        if (!utf8_path.empty()) {
+          selected = std::move(utf8_path);
+        }
+        ::CoTaskMemFree(raw_path);
+      }
+      item->Release();
+    }
+  }
+
+  dialog->Release();
+  return selected;
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -77,6 +142,18 @@ void FlutterWindow::SetupWindowChannel() {
         } else if (method == "close") {
           PostMessage(hwnd, WM_CLOSE, 0, 0);
           result->Success();
+        } else if (method == "pickDirectory") {
+          std::optional<std::string> initial_dir;
+          if (const auto* args =
+                  std::get_if<std::string>(call.arguments())) {
+            initial_dir = *args;
+          }
+          auto picked = ShowDirectoryPickerDialog(hwnd, initial_dir);
+          if (picked.has_value()) {
+            result->Success(flutter::EncodableValue(*picked));
+          } else {
+            result->Success();
+          }
         } else {
           result->NotImplemented();
         }

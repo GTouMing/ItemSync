@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:itemsync_core/itemsync_core.dart';
+import 'package:path/path.dart' as p;
 
 import '../l10n/generated/app_localizations.dart';
 import '../state/app_controller.dart';
@@ -255,7 +256,10 @@ final class _HomeShellState extends State<HomeShell> {
   Future<void> _showGroupDialog(BuildContext context, {required bool isJoin}) async {
     final result = await showDialog<({String id, String name, String root})>(
       context: context,
-      builder: (_) => _GroupFormDialog(isJoin: isJoin),
+      builder: (_) => _GroupFormDialog(
+        isJoin: isJoin,
+        onPickDirectory: (initial) => widget.controller.pickDirectory(initialDirectory: initial),
+      ),
     );
     if (result == null) return;
     final ok = isJoin
@@ -302,6 +306,7 @@ final class _HomeShellState extends State<HomeShell> {
             initialValue: currentRoot,
             confirmText: l10n.actionConfirmChange,
             mono: true,
+            onPickDirectory: (initial) => ctrl.pickDirectory(initialDirectory: initial),
           ),
         );
         if (next != null && next.trim().isNotEmpty) {
@@ -961,8 +966,12 @@ final class _SettingsHeader extends StatelessWidget {
 
 final class _GroupFormDialog extends StatefulWidget {
   final bool isJoin;
+  final Future<String?> Function(String? initialDirectory) onPickDirectory;
 
-  const _GroupFormDialog({required this.isJoin});
+  const _GroupFormDialog({
+    required this.isJoin,
+    required this.onPickDirectory,
+  });
 
   @override
   State<_GroupFormDialog> createState() => _GroupFormDialogState();
@@ -972,6 +981,8 @@ final class _GroupFormDialogState extends State<_GroupFormDialog> {
   final _idCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
   final _rootCtrl = TextEditingController();
+  bool _picking = false;
+  String? _pickError;
 
   @override
   void dispose() {
@@ -981,63 +992,126 @@ final class _GroupFormDialogState extends State<_GroupFormDialog> {
     super.dispose();
   }
 
+  Future<void> _pickRoot() async {
+    if (_picking) return;
+    setState(() {
+      _picking = true;
+      _pickError = null;
+    });
+    try {
+      final picked = await widget.onPickDirectory(_rootCtrl.text.trim());
+      if (!mounted || picked == null || picked.isEmpty) return;
+      setState(() {
+        _rootCtrl.text = picked;
+        if (_nameCtrl.text.trim().isEmpty) {
+          final folderName = p.basename(picked).trim();
+          if (folderName.isNotEmpty) {
+            _nameCtrl.text = folderName;
+          }
+        }
+      });
+    } on PlatformException catch (e) {
+      if (mounted) {
+        setState(() => _pickError = e.message ?? e.code);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _pickError = e.toString());
+      }
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return AlertDialog(
       title: Text(widget.isJoin ? l10n.dialogJoinGroupTitle : l10n.dialogCreateGroupTitle),
       content: ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 360),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              widget.isJoin ? l10n.dialogJoinGroupDesc : l10n.dialogCreateGroupDesc,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 16),
-            if (widget.isJoin) ...[
-              TextField(
-                key: const Key('group_id_field'),
-                controller: _idCtrl,
-                style: AppTypography.mono(size: 13.5),
-                decoration: InputDecoration(
-                  labelText: l10n.fieldGroupIdLabel,
-                  hintText: l10n.fieldGroupIdHint,
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.isJoin ? l10n.dialogJoinGroupDesc : l10n.dialogCreateGroupDesc,
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            TextField(
-              key: const Key('group_name_field'),
-              controller: _nameCtrl,
-              decoration: InputDecoration(
-                labelText: l10n.fieldGroupNameLabel,
-                hintText: l10n.fieldGroupNameHint,
-              ),
+                const SizedBox(height: 16),
+                if (widget.isJoin) ...[
+                  TextField(
+                    key: const Key('group_id_field'),
+                    controller: _idCtrl,
+                    style: AppTypography.mono(size: 13.5),
+                    decoration: InputDecoration(
+                      labelText: l10n.fieldGroupIdLabel,
+                      hintText: l10n.fieldGroupIdHint,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextField(
+                  key: const Key('group_name_field'),
+                  controller: _nameCtrl,
+                  decoration: InputDecoration(
+                    labelText: l10n.fieldGroupNameLabel,
+                    hintText: l10n.fieldGroupNameHint,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const Key('group_root_field'),
+                        controller: _rootCtrl,
+                        style: AppTypography.mono(size: 13),
+                        decoration: InputDecoration(
+                          labelText: l10n.fieldGroupRootLabel,
+                          hintText: l10n.fieldGroupRootHint,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      height: 44,
+                      child: OutlinedButton.icon(
+                        key: const Key('pick_root_directory_button'),
+                        onPressed: _picking ? null : _pickRoot,
+                        icon: const Icon(Icons.folder_open_outlined, size: 17),
+                        label: Text(l10n.actionBrowseFolder),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_pickError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    _pickError!,
+                    key: const Key('group_pick_error'),
+                    style: const TextStyle(fontSize: 12, color: AppPalette.crimson),
+                  ),
+                ],
+              ],
             ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('group_root_field'),
-              controller: _rootCtrl,
-              style: AppTypography.mono(size: 13),
-              decoration: InputDecoration(
-                labelText: l10n.fieldGroupRootLabel,
-                hintText: l10n.fieldGroupRootHint,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.actionCancel)),
         FilledButton(
           key: const Key('group_dialog_submit'),
-          onPressed: () => Navigator.pop(
-            context,
-            (id: _idCtrl.text, name: _nameCtrl.text, root: _rootCtrl.text),
-          ),
+          onPressed: _picking
+              ? null
+              : () => Navigator.pop(
+                    context,
+                    (id: _idCtrl.text, name: _nameCtrl.text, root: _rootCtrl.text),
+                  ),
           child: Text(widget.isJoin ? l10n.actionJoinGroupSubmit : l10n.actionCreateGroupSubmit),
         ),
       ],
@@ -1051,6 +1125,7 @@ final class _SingleTextDialog extends StatefulWidget {
   final String initialValue;
   final String confirmText;
   final bool mono;
+  final Future<String?> Function(String? initialDirectory)? onPickDirectory;
 
   const _SingleTextDialog({
     required this.title,
@@ -1058,6 +1133,7 @@ final class _SingleTextDialog extends StatefulWidget {
     required this.initialValue,
     required this.confirmText,
     this.mono = false,
+    this.onPickDirectory,
   });
 
   @override
@@ -1066,6 +1142,8 @@ final class _SingleTextDialog extends StatefulWidget {
 
 final class _SingleTextDialogState extends State<_SingleTextDialog> {
   late final TextEditingController _ctrl;
+  bool _picking = false;
+  String? _pickError;
 
   @override
   void initState() {
@@ -1079,23 +1157,81 @@ final class _SingleTextDialogState extends State<_SingleTextDialog> {
     super.dispose();
   }
 
+  Future<void> _pickDir() async {
+    final picker = widget.onPickDirectory;
+    if (picker == null || _picking) return;
+    setState(() {
+      _picking = true;
+      _pickError = null;
+    });
+    try {
+      final picked = await picker(_ctrl.text.trim());
+      if (!mounted || picked == null || picked.isEmpty) return;
+      setState(() => _ctrl.text = picked);
+    } on PlatformException catch (e) {
+      if (mounted) {
+        setState(() => _pickError = e.message ?? e.code);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _pickError = e.toString());
+      }
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final field = TextField(
+      controller: _ctrl,
+      style: widget.mono ? AppTypography.mono(size: 13) : null,
+      decoration: InputDecoration(labelText: widget.label),
+    );
     return AlertDialog(
       title: Text(widget.title),
       content: ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 340),
-        child: TextField(
-          controller: _ctrl,
-          style: widget.mono ? AppTypography.mono(size: 13) : null,
-          decoration: InputDecoration(labelText: widget.label),
+        constraints: BoxConstraints(maxWidth: widget.onPickDirectory != null ? 440 : 340),
+        child: SizedBox(
+          width: double.maxFinite,
+          child: widget.onPickDirectory == null
+              ? field
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: field),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          height: 44,
+                          child: OutlinedButton.icon(
+                            key: const Key('pick_single_directory_button'),
+                            onPressed: _picking ? null : _pickDir,
+                            icon: const Icon(Icons.folder_open_outlined, size: 17),
+                            label: Text(l10n.actionBrowseFolder),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_pickError != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _pickError!,
+                        style: const TextStyle(fontSize: 12, color: AppPalette.crimson),
+                      ),
+                    ],
+                  ],
+                ),
         ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.actionCancel)),
         FilledButton(
-          onPressed: () => Navigator.pop(context, _ctrl.text),
+          onPressed: _picking ? null : () => Navigator.pop(context, _ctrl.text),
           child: Text(widget.confirmText),
         ),
       ],

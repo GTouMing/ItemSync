@@ -173,6 +173,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get fieldGroupRootHint => 'e.g. D:\\Sync\\Project';
 
   @override
+  String get actionBrowseFolder => 'Browse';
+
+  @override
   String get actionJoinGroupSubmit => 'Join Group';
 
   @override

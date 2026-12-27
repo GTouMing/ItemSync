@@ -404,6 +404,12 @@ abstract class AppLocalizations {
   /// **'例如 D:\\Sync\\Project'**
   String get fieldGroupRootHint;
 
+  /// No description provided for @actionBrowseFolder.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择目录'**
+  String get actionBrowseFolder;
+
   /// No description provided for @actionJoinGroupSubmit.
   ///
   /// In zh, this message translates to:

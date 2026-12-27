@@ -31,6 +31,7 @@ final class AppController extends ChangeNotifier {
   final ManagementBackend backend;
   final Uri? managementHttpOrigin;
   final LocalePreferenceStore _localeStore;
+  final Future<String?> Function({String? initialDirectory})? _directoryPicker;
 
   AppLanguage _language;
   bool _unlocked = false;
@@ -50,7 +51,9 @@ final class AppController extends ChangeNotifier {
     required this.backend,
     this.managementHttpOrigin,
     LocalePreferenceStore? localeStore,
+    Future<String?> Function({String? initialDirectory})? directoryPicker,
   })  : _localeStore = localeStore ?? MemoryLocalePreferenceStore(),
+        _directoryPicker = directoryPicker,
         _language = (localeStore ?? MemoryLocalePreferenceStore()).load();
 
   AppLanguage get language => _language;
@@ -293,6 +296,14 @@ final class AppController extends ChangeNotifier {
           (l) => opened ? l.fbDataDirOpened : l.fbDataDirUnsupported,
         );
       });
+
+  Future<String?> pickDirectory({String? initialDirectory}) async {
+    final picked = _directoryPicker != null
+        ? await _directoryPicker(initialDirectory: initialDirectory)
+        : await backend.pickDirectory();
+    if (picked == null || picked.trim().isEmpty) return null;
+    return picked.trim();
+  }
 
   Future<void> _loadAll() async {
     _groups = backend.groups();

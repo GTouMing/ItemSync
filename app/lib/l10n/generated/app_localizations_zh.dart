@@ -167,6 +167,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get fieldGroupRootHint => '例如 D:\\Sync\\Project';
 
   @override
+  String get actionBrowseFolder => '选择目录';
+
+  @override
   String get actionJoinGroupSubmit => '加入同步组';
 
   @override
